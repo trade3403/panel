@@ -74,7 +74,11 @@ panel-exec (小型特权 broker, 独立验签与资源校验)
 
 授权服务独立维护策略和批准凭据；不能仅依据 API 传来的 user_id 自行签发授权，高风险动作须由用户通过绑定具体操作摘要的可信确认通道批准。API 失陷的残余风险需测试并记录。执行器校验对端 UID/GID、动作/参数/目标、有效期、一次性 nonce、资源版本和签名；使用持久重放记录与事务幂等键。授权密钥不得由 API 读取或任意调用。将高危功能与常规功能按进程/权限拆分，systemd sandbox、capability bounding set、NoNewPrivileges、文件系统/网络限制按模块设置并实测；安装服务不可能做到所有操作均无特权，须作为专门信任边界。
 
-候选栈：Go 后端、Vue 3 + TypeScript 前端、SQLite（单机 WAL，备份一致性）、PostgreSQL（未来集群）。Linux 原生 systemd、Nginx、PHP-FPM、nftables；证书 ACME 客户端；容器 Docker/Podman 适配器后续选型。候选依赖须完成许可证、维护状态和漏洞审查，版本在实现时钉扎。文件操作优先使用 Linux openat2 的目录约束或可证明等效实现；以文件描述符完成读写和原子替换，不能先检查路径再无约束重新打开；不支持安全机制时拒绝高风险功能。站点资源限制、AppArmor、cgroup v2 等需验证内核支持。
+候选栈：Go 后端、React + Ant Design + TypeScript 前端、SQLite（单机 WAL，备份一致性）、PostgreSQL（未来集群）。Linux 原生 systemd、Nginx、PHP-FPM、nftables；证书 ACME 客户端；容器 Docker/Podman 适配器后续选型。候选依赖须完成许可证、维护状态和漏洞审查，版本在实现时钉扎。文件操作优先使用 Linux openat2 的目录约束或可证明等效实现；以文件描述符完成读写和原子替换，不能先检查路径再无约束重新打开；不支持安全机制时拒绝高风险功能。站点资源限制、AppArmor、cgroup v2 等需验证内核支持。
+
+### 5.1 前端技术与安全规范（前端框架已确认）
+
+React + Ant Design + TypeScript；建议 Vite、React Router，按模块组织页面和 API 客户端。界面采用中文企业级运维控制台风格，统一布局、表格、表单、状态、错误提示与高危操作确认。具体依赖版本待 A1 核验兼容性、许可证及漏洞后锁定。前端权限显示仅用于交互，所有权限必须由后端及独立授权服务校验；会话凭据优先使用 HttpOnly/Secure/SameSite Cookie，配合 CSRF 防护；禁止在 localStorage 保存长期令牌，禁止未经净化的 HTML 渲染；实施 CSP、敏感字段遮蔽、操作摘要确认、前端类型检查、组件测试和关键流程 E2E。此处仅更新技术方案，不引入依赖或业务代码。
 
 ## 6. 变更事务、备份与供应链
 
@@ -120,7 +124,8 @@ API /api/v1，OpenAPI 合约；统一错误码、请求 ID、分页、幂等键�
 ## 10. 待确认决策
 
 - [ ] 产品优先安全隔离、可信更新和灾难恢复，功能数量次之。
-- [ ] 自主研发 Go + Vue 3，不 fork 面板；优先 MIT/BSD/Apache 依赖，核心项目许可证另议。
+- [ ] 自主研发 Go 后端，不 fork 面板；优先 MIT/BSD/Apache 依赖，核心项目许可证另议。
+- [x] 前端采用 React + Ant Design + TypeScript（业主已指定）。
 - [ ] V1 首发 Ubuntu 24.04 LTS amd64 单机，默认不公网暴露；扩展系统后置。
 - [ ] 独立授权与特权 broker；不开任意 root Web 终端和任意 root 插件。
 - [ ] 研发按 A0–A11，先完成 A0 深入研究；所有 P0 有实测安全证据后才允许发布。
