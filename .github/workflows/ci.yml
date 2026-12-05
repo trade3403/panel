@@ -234,9 +234,11 @@ jobs:
         run: |
           set -euo pipefail
           "$RUNNER_TEMP/wardpanel-scanners/actionlint" -color
+          python3 scripts/ci/workflow-policy-test.py
           python3 scripts/ci/workflow-policy.py
           echo WORKFLOW_POLICY_PASS
       - name: Secret detection (history and tracked working tree)
+        if: success() || failure()
         run: |
           set -euo pipefail
           tools="$RUNNER_TEMP/wardpanel-scanners"

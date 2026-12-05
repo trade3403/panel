@@ -6,3 +6,6 @@
 - actionlint 固定版本与归档 SHA256，配合仓库狭窄 CI 策略，限制固定 SHA action、read-only contents、官方 hosted runner、无 pull_request_target/workflow_run。策略是当前 YAML 结构约束而非通用工作流安全解析器；不宣称覆盖全部注入/供应链风险。
 - 读取实际安装 npm 依赖 package.json 与根目录 LICENSE/COPYING/COPYRIGHT/NOTICE 文件，按 SHA256 归档原文，记录可选未安装、缺失文本、版本和声明。生成库存不代表许可证合规批准；后续需核验缺失、真实 bundle 分发义务和 NOTICE。
 新增运行时依赖为零；actionlint 仅 CI，证据见第三方登记。结果待 CI。A0 完整竞品调用链、安全公告及实际分发许可审核仍 BLOCKED，未进入 A2 或生产部署。
+
+## 首轮 CI 失败与修复
+Run 47463241936 / commit 4ccb090abadb9a66ea7a03b86493a0b95ce3954b：Go、Web、Linux 三项成功，security-scans job 145493651141 失败。日志显示 actionlint 已正常执行，Python workflow-policy.py 第 16 行 runs-on 负向正则误判（可回溯空白使合法标签被拒绝），AssertionError。Go 静态安全及漏洞扫描仍成功，密钥扫描因前置失败跳过。修复使用逐行 fullmatch 检查固定标签，并新增合法标签、非法 runner、危险事件、写权限、浮动 action 和凭据保留回归用例；密钥扫描改为在前置失败时也执行，不降低安全门禁。Web job 145493651687 实际输出 FRONTEND_POLICY_PASS、PREVIEW_SECURITY_HEADERS_PASS，12 条 BROWSER_PASS，实际安装 93 项、可选未安装 25 项、4 项根许可文本缺失，license artifact 15908311884；后续需核对这 4 项，不能宣称许可审查完成。本次修复等待重测。
