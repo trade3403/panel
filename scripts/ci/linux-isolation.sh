@@ -78,24 +78,28 @@ sudo -n systemd-run --unit="$unit" --collect --property=Type=exec \
   --property=ProtectHome=yes --property=PrivateTmp=yes \
   --property=PrivateDevices=yes --property=RestrictSUIDSGID=yes \
   --property='InaccessiblePaths=-/run/docker.sock -/run/containerd/containerd.sock' \
+  --property=Restart=on-failure --property=RestartSec=1s \
   --property=RuntimeMaxSec=90s --property=TimeoutStopSec=8s \
   "$work/probe.sh" "$work"
 curl --noproxy '*' --fail --silent --show-error --retry 10 --retry-connrefused --retry-delay 1 --max-time 3 http://127.0.0.1:17800/healthz | grep -Fx '{"status":"ok"}'
 pid="$(sudo -n systemctl show "$unit" --property=MainPID --value)"
 test "$pid" -gt 1
 test "$(sudo -n readlink "/proc/$pid/exe")" = "$work/panel-api"
-sudo -n awk '/^(Uid|Gid|Groups|CapInh|CapPrm|CapEff|CapBnd|CapAmb|NoNewPrivs|Seccomp):/ {print}' "/proc/$pid/status" > "$evidence/process-security.txt"
-cat "$evidence/process-security.txt"
-awk '
-  $1=="Uid:" || $1=="Gid:" {
-    if ($2+0 <= 0 || $2!=$3 || $2!=$4 || $2!=$5) bad=1
-    ids++
-  }
-  $1=="Groups:" {for (i=2;i<=NF;i++) if ($i==0) bad=1}
-  $1 ~ /^Cap(Inh|Prm|Eff|Bnd|Amb):$/ {if ($2 !~ /^0+$/) bad=1; caps++}
-  $1=="NoNewPrivs:" {if ($2!=1) bad=1; nnp++}
-  END {if (bad || ids!=2 || caps!=5 || nnp!=1) exit 1}
-' "$evidence/process-security.txt"
+verify_process_security() {
+  sudo -n awk '/^(Uid|Gid|Groups|CapInh|CapPrm|CapEff|CapBnd|CapAmb|NoNewPrivs|Seccomp):/ {print}' "/proc/$1/status" > "$2"
+  cat "$2"
+  awk '
+    $1=="Uid:" || $1=="Gid:" {
+      if ($2+0 <= 0 || $2!=$3 || $2!=$4 || $2!=$5) bad=1
+      ids++
+    }
+    $1=="Groups:" {for (i=2;i<=NF;i++) if ($i==0) bad=1}
+    $1 ~ /^Cap(Inh|Prm|Eff|Bnd|Amb):$/ {if ($2 !~ /^0+$/) bad=1; caps++}
+    $1=="NoNewPrivs:" {if ($2!=1) bad=1; nnp++}
+    END {if (bad || ids!=2 || caps!=5 || nnp!=1) exit 1}
+  ' "$2"
+}
+verify_process_security "$pid" "$evidence/process-security.txt"
 sudo -n systemctl show "$unit" \
   --property=DynamicUser,User,NoNewPrivileges,ProtectSystem,ProtectHome,PrivateTmp,PrivateDevices,RestrictSUIDSGID,CapabilityBoundingSet,AmbientCapabilities,InaccessiblePaths \
   > "$evidence/unit-properties.txt"
@@ -108,9 +112,45 @@ test ! -e "$work/write-probe/unexpected"
 ss -H -ltn 'sport = :17800' > "$evidence/listeners.txt"
 awk 'NF {n++; if ($4!="127.0.0.1:17800") bad=1} END {if (bad || n!=1) exit 1}' "$evidence/listeners.txt"
 test "$(curl --noproxy '*' -s -o /dev/null -w '%{http_code}' -H 'Host: external.example' http://127.0.0.1:17800/healthz)" = 403
+# A second unprivileged instance must fail without disturbing the live service.
+conflict_rc=0
+timeout 5s "$work/panel-api" > "$evidence/port-conflict.txt" 2>&1 || conflict_rc=$?
+cat "$evidence/port-conflict.txt"
+test "$conflict_rc" -eq 1
+grep -F 'address already in use' "$evidence/port-conflict.txt"
+test "$(sudo -n systemctl show "$unit" --property=MainPID --value)" = "$pid"
+curl --noproxy '*' -fsS --max-time 3 http://127.0.0.1:17800/healthz | grep -Fx '{"status":"ok"}'
+echo PORT_CONFLICT_REJECTED
+
+# Inject a crash only into the temporary unit on this disposable VM.
+old_pid="$pid"
+test "$(sudo -n systemctl show "$unit" --property=NRestarts --value)" = 0
+sudo -n systemctl kill --kill-whom=main --signal=SIGKILL "$unit"
+new_pid=0
+for _ in $(seq 1 40); do
+  candidate="$(sudo -n systemctl show "$unit" --property=MainPID --value)"
+  if [[ "$candidate" =~ ^[0-9]+$ ]] && test "$candidate" -gt 1 && test "$candidate" != "$old_pid"; then
+    if sudo -n systemctl is-active --quiet "$unit" && curl --noproxy '*' -fsS --max-time 2 http://127.0.0.1:17800/healthz | grep -Fx '{"status":"ok"}'; then
+      new_pid="$candidate"
+      break
+    fi
+  fi
+  sleep 0.5
+done
+test "$new_pid" -gt 1
+test "$new_pid" != "$old_pid"
+test "$(sudo -n readlink "/proc/$new_pid/exe")" = "$work/panel-api"
+test "$(sudo -n systemctl show "$unit" --property=NRestarts --value)" = 1
+verify_process_security "$new_pid" "$evidence/recovered-process-security.txt"
+sudo -n journalctl -u "$unit" --no-pager -o cat > "$evidence/recovery-unit.log"
+test "$(grep -c '^ISOLATION_FIXTURE_PASS$' "$evidence/recovery-unit.log")" -eq 2
+test ! -e "$work/write-probe/unexpected"
+printf 'old_pid=%s\nnew_pid=%s\nrestarts=1\n' "$old_pid" "$new_pid" | tee "$evidence/recovery.txt"
+echo CRASH_RECOVERY_PASS
 sudo -n systemctl stop "$unit"
 if curl --noproxy '*' --silent --fail --max-time 2 http://127.0.0.1:17800/healthz >/dev/null; then
   echo LISTENER_STILL_ACTIVE
   exit 1
 fi
+test -z "$(ss -H -ltn 'sport = :17800')"
 printf '%s\n' 'LINUX_ISOLATION_PASS' | tee "$evidence/result.txt"
