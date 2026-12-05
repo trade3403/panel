@@ -1,0 +1,364 @@
+name: WardPanel foundation CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: foundation-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  go-foundation:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      GOTOOLCHAIN: local
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version: '1.27.4'
+          cache: false
+      - name: Verify toolchain and non-root runner
+        run: |
+          set -euo pipefail
+          go version
+          test "$(go env GOVERSION)" = go1.27.4
+          test "$(id -u)" -ne 0
+      - name: Format and vet
+        run: |
+          set -euo pipefail
+          unformatted="$(gofmt -l cmd internal)"
+          if test -n "$unformatted"; then
+            printf '%s\n' "$unformatted"
+            gofmt -d cmd internal
+            exit 1
+          fi
+          go vet ./...
+      - name: Unit and race tests
+        run: go test -race -count=1 -v ./...
+      - name: Route boundary fuzz test
+        run: go test ./internal/httpapi -run '^$' -fuzz '^FuzzHealthBoundary$' -fuzztime=15s -parallel=2
+      - name: Build
+        run: go build -trimpath -o "$RUNNER_TEMP/wardpanel-api" ./cmd/panel-api
+      - name: Loopback smoke test
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/wardpanel-api" &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true' EXIT
+          curl --noproxy '*' --fail --silent --show-error --retry 10 --retry-connrefused --retry-delay 1 --max-time 3 http://127.0.0.1:17800/healthz | grep -Fx '{"status":"ok"}'
+          test "$(curl --noproxy '*' -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:17800/healthz)" = 405
+          test "$(curl --noproxy '*' -s -o /dev/null -w '%{http_code}' http://127.0.0.1:17800/api/v1/sites)" = 404
+          test "$(curl --noproxy '*' -s -o /dev/null -w '%{http_code}' -H 'Host: external.example' http://127.0.0.1:17800/healthz)" = 403
+          test "$(curl --noproxy '*' -s -o /dev/null -w '%{http_code}' -H 'Origin: https://external.example' http://127.0.0.1:17800/healthz)" = 403
+          test "$(curl --noproxy '*' -s -o /dev/null -w '%{http_code}' -H 'Sec-Fetch-Site: cross-site' http://127.0.0.1:17800/healthz)" = 403
+          test "$(curl --noproxy '*' -s -o /dev/null -w '%{http_code}' 'http://127.0.0.1:17800/healthz?unexpected=1')" = 400
+          test "$(curl --noproxy '*' -s -o /dev/null -w '%{http_code}' -X GET --data 'unexpected' http://127.0.0.1:17800/healthz)" = 400
+          kill -TERM "$pid"
+          wait "$pid"
+          trap - EXIT
+
+  web-foundation:
+    runs-on: ubuntu-24.04
+    outputs:
+      build_sha256: ${{ steps.web_digest.outputs.sha256 }}
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: web
+    env:
+      GOTOOLCHAIN: local
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22.23.5'
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version: '1.27.4'
+          cache: false
+      - name: Verify committed dependency lockfile
+        run: |
+          set -euo pipefail
+          test "$(node -v)" = v22.23.5
+          test "$(id -u)" -ne 0
+          echo "51f00beb459f17b32519a009bb7790686a2548aa3ef1f67a6e2e0f2e0998e8c2  package-lock.json" | sha256sum -c -
+      - name: Check dependency policy and install without scripts
+        run: |
+          set -euo pipefail
+          node scripts/check-lock.mjs
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm sbom --sbom-format=spdx > sbom.spdx.json
+      - name: Audit npm dependencies
+        run: npm audit --audit-level=high --json > npm-audit.json
+      - name: Save candidate dependency evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: web-dependency-evidence
+          path: |
+            web/package-lock.json
+            web/sbom.spdx.json
+            web/npm-audit.json
+          if-no-files-found: warn
+      - name: Frontend type check and tests
+        run: |
+          npm run typecheck
+          npm test
+      - name: Frontend restricted API policy and negative tests
+        run: |
+          set -euo pipefail
+          node scripts/frontend-policy.mjs
+          node --test tests/frontend-policy.test.mjs
+      - name: Collect installed dependency license texts
+        run: node scripts/license-evidence.mjs
+      - name: Build frontend and compare repeated build output
+        env:
+          WARDPANEL_BUILD_EVIDENCE: '1'
+        run: |
+          set -euo pipefail
+          npm run build
+          node scripts/build-evidence.mjs first
+          npm run build
+          node scripts/build-evidence.mjs second
+      - name: Verify published npm provenance and assemble candidate notices
+        run: |
+          set -euo pipefail
+          node --test tests/notice-evidence.test.mjs
+          node scripts/notice-evidence.mjs
+      - name: Verify native build tool provenance and candidate distribution boundary
+        run: |
+          set -euo pipefail
+          node --test tests/distribution-evidence.test.mjs
+          node scripts/distribution-evidence.mjs
+      - name: Record canonical web output digest
+        id: web_digest
+        run: |
+          set -euo pipefail
+          node scripts/dist-digest.mjs | tee license-evidence/dist-digest.json
+          digest="$(node -p "JSON.parse(require('fs').readFileSync('license-evidence/dist-digest.json','utf8')).sha256")"
+          [[ "$digest" =~ ^[0-9a-f]{64}$ ]]
+          printf 'sha256=%s\n' "$digest" >> "$GITHUB_OUTPUT"
+      - name: Archive installed license and build evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: web-license-evidence
+          path: web/license-evidence/
+          if-no-files-found: error
+      - name: Real Go and frontend HTTP integration
+        run: |
+          set -euo pipefail
+          (cd .. && go build -trimpath -o "$RUNNER_TEMP/wardpanel-api" ./cmd/panel-api)
+          "$RUNNER_TEMP/wardpanel-api" &
+          api=$!
+          node node_modules/vite/bin/vite.js preview &
+          ui=$!
+          trap 'kill "$api" "$ui" 2>/dev/null || true; wait "$api" "$ui" 2>/dev/null || true' EXIT
+          curl --noproxy '*' -fsS --retry 10 --retry-connrefused --retry-delay 1 --max-time 3 http://127.0.0.1:4173/ | grep -F '<title>WardPanel</title>'
+          curl --noproxy '*' -fsS --retry 10 --retry-connrefused --retry-delay 1 --max-time 3 http://127.0.0.1:4173/healthz | grep -Fx '{"status":"ok"}'
+          test "$(curl --noproxy '*' -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:4173/healthz)" = 405
+      - name: Real Chromium browser acceptance
+        run: |
+          set -euo pipefail
+          command -v google-chrome
+          google-chrome --version
+          (cd .. && go build -trimpath -o "$RUNNER_TEMP/wardpanel-api" ./cmd/panel-api)
+          "$RUNNER_TEMP/wardpanel-api" &
+          api=$!
+          node node_modules/vite/bin/vite.js preview &
+          ui=$!
+          trap 'kill "$api" "$ui" 2>/dev/null || true; wait "$api" "$ui" 2>/dev/null || true' EXIT
+          curl --noproxy '*' -fsS --retry 10 --retry-connrefused --retry-delay 1 --max-time 3 http://127.0.0.1:4173/healthz
+          node scripts/check-preview-headers.mjs
+          node tests/browser.mjs
+          kill -TERM "$api"
+          wait "$api"
+          node tests/browser.mjs --offline
+      - name: Save browser evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: browser-acceptance
+          path: web/browser-evidence/
+          if-no-files-found: warn
+
+  linux-isolation:
+    # Never execute this privileged VM fixture on a self-hosted or fork PR runner.
+    if: github.event_name == 'push' && github.repository == 'trade3403/panel' && github.ref == 'refs/heads/feat/a1-secure-foundation'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      build_sha256: ${{ steps.go_digest.outputs.sha256 }}
+    env:
+      GOTOOLCHAIN: local
+      CGO_ENABLED: '0'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version: '1.27.4'
+          cache: false
+      - name: Build isolated development API candidate
+        id: go_digest
+        run: |
+          set -euo pipefail
+          test "$(go env GOVERSION)" = go1.27.4
+          mkdir -p "$RUNNER_TEMP/wardpanel-linux-evidence"
+          go build -trimpath -buildvcs=true -o "$RUNNER_TEMP/wardpanel-api" ./cmd/panel-api
+          go build -trimpath -buildvcs=true -o "$RUNNER_TEMP/wardpanel-api-repeat" ./cmd/panel-api
+          cmp "$RUNNER_TEMP/wardpanel-api" "$RUNNER_TEMP/wardpanel-api-repeat"
+          echo GO_REPEAT_BUILD_IDENTICAL | tee "$RUNNER_TEMP/wardpanel-linux-evidence/repeat-build.txt"
+          sha256sum "$RUNNER_TEMP/wardpanel-api" | tee "$RUNNER_TEMP/wardpanel-linux-evidence/binary.sha256"
+          digest="$(cut -d ' ' -f1 "$RUNNER_TEMP/wardpanel-linux-evidence/binary.sha256")"
+          [[ "$digest" =~ ^[0-9a-f]{64}$ ]]
+          printf 'sha256=%s\n' "$digest" >> "$GITHUB_OUTPUT"
+          go version -m "$RUNNER_TEMP/wardpanel-api" | tee "$RUNNER_TEMP/wardpanel-linux-evidence/build-info.txt"
+          readelf -l "$RUNNER_TEMP/wardpanel-api" > "$RUNNER_TEMP/wardpanel-linux-evidence/elf.txt"
+          if grep -q 'INTERP' "$RUNNER_TEMP/wardpanel-linux-evidence/elf.txt"; then
+            echo "Unexpected dynamic interpreter"
+            exit 1
+          fi
+      - name: Real systemd sandbox and non-root process acceptance
+        run: |
+          set -euo pipefail
+          bash -n scripts/ci/linux-isolation.sh
+          bash scripts/ci/linux-isolation.sh "$RUNNER_TEMP/wardpanel-api" "$RUNNER_TEMP/wardpanel-linux-evidence" 2>&1 | tee "$RUNNER_TEMP/wardpanel-linux-evidence/isolation.log"
+      - name: Archive Linux isolation evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: linux-isolation-evidence
+          path: ${{ runner.temp }}/wardpanel-linux-evidence/
+          if-no-files-found: warn
+
+  security-scans:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      GOTOOLCHAIN: local
+      GOTELEMETRY: 'off'
+      GOPROXY: https://proxy.golang.org
+      GOSUMDB: sum.golang.org
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version: '1.27.4'
+          cache: false
+      - name: Verify pinned security tools
+        run: |
+          set -euo pipefail
+          test "$(id -u)" -ne 0
+          test "$(go env GOVERSION)" = go1.27.4
+          mkdir -p "$RUNNER_TEMP/wardpanel-scanners" "$RUNNER_TEMP/wardpanel-scan-evidence"
+          bash scripts/ci/security-tools.sh "$RUNNER_TEMP/wardpanel-scanners" "$RUNNER_TEMP/wardpanel-scan-evidence"
+      - name: Workflow syntax and security policy
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/wardpanel-scanners/actionlint" -color
+          python3 scripts/ci/workflow-policy-test.py
+          python3 scripts/ci/workflow-policy.py
+          echo WORKFLOW_POLICY_PASS
+      - name: Secret detection (history and tracked working tree)
+        if: success() || failure()
+        run: |
+          set -euo pipefail
+          tools="$RUNNER_TEMP/wardpanel-scanners"
+          evidence="$RUNNER_TEMP/wardpanel-scan-evidence"
+          "$tools/gitleaks" git --log-opts="--all" --redact=100 --no-banner --report-format=json --report-path="$evidence/gitleaks-history.json" .
+          "$tools/gitleaks" dir --redact=100 --no-banner --report-format=json --report-path="$evidence/gitleaks-tree.json" .
+          echo SECRET_SCAN_PASS
+      - name: Go static security analysis
+        if: success() || failure()
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/wardpanel-scanners/gosec" -fmt=json -out="$RUNNER_TEMP/wardpanel-scan-evidence/gosec.json" ./...
+          echo GOSEC_PASS
+      - name: Go reachable vulnerability analysis
+        if: success() || failure()
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/wardpanel-scanners/govulncheck" ./... 2>&1 | tee "$RUNNER_TEMP/wardpanel-scan-evidence/govulncheck.txt"
+          echo GOVULNCHECK_PASS
+      - name: Archive security evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: security-scan-evidence
+          path: ${{ runner.temp }}/wardpanel-scan-evidence/
+          if-no-files-found: error
+
+  independent-build:
+    if: github.event_name == 'push' && github.repository == 'trade3403/panel' && github.ref == 'refs/heads/feat/a1-secure-foundation'
+    needs: [web-foundation, linux-isolation]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      GOTOOLCHAIN: local
+      CGO_ENABLED: '0'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version: '1.27.4'
+          cache: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22.23.5'
+      - name: Rebuild Go and web on separate hosted VM
+        env:
+          EXPECTED_GO: ${{ needs.linux-isolation.outputs.build_sha256 }}
+          EXPECTED_WEB: ${{ needs.web-foundation.outputs.build_sha256 }}
+          WARDPANEL_BUILD_EVIDENCE: '1'
+        run: |
+          set -euo pipefail
+          test "$(id -u)" -ne 0
+          test "$(go env GOVERSION)" = go1.27.4
+          test "$(node -v)" = v22.23.5
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          [[ "$EXPECTED_GO" =~ ^[0-9a-f]{64}$ ]]
+          [[ "$EXPECTED_WEB" =~ ^[0-9a-f]{64}$ ]]
+          evidence="$RUNNER_TEMP/wardpanel-independent-build"
+          mkdir -p "$evidence"
+          go build -trimpath -buildvcs=true -o "$RUNNER_TEMP/wardpanel-independent-api" ./cmd/panel-api
+          sha256sum "$RUNNER_TEMP/wardpanel-independent-api" | tee "$evidence/go.sha256"
+          (cd web && node scripts/check-lock.mjs && npm ci --ignore-scripts --no-audit --no-fund && npm run build && node scripts/dist-digest.mjs) > "$evidence/web-build.log" 2>&1 || { cat "$evidence/web-build.log"; exit 1; }
+          (cd web && node scripts/dist-digest.mjs) | tee "$evidence/web-digest.json"
+          actual_go="$(cut -d ' ' -f1 "$evidence/go.sha256")"
+          actual_web="$(node -p "JSON.parse(require('fs').readFileSync(process.argv[1],'utf8')).sha256" "$evidence/web-digest.json")"
+          printf 'commit=%s\nexpected_go=%s\nactual_go=%s\nexpected_web=%s\nactual_web=%s\n' "$GITHUB_SHA" "$EXPECTED_GO" "$actual_go" "$EXPECTED_WEB" "$actual_web" | tee "$evidence/comparison.txt"
+          test "$actual_go" = "$EXPECTED_GO"
+          test "$actual_web" = "$EXPECTED_WEB"
+          echo INDEPENDENT_BUILD_PASS | tee "$evidence/result.txt"
+          go_root="$(go env GOROOT)"
+          test -s "$go_root/LICENSE"
+          cp "$go_root/LICENSE" "$evidence/go-toolchain-LICENSE.txt"
+          if test -f "$go_root/PATENTS"; then
+            cp "$go_root/PATENTS" "$evidence/go-toolchain-PATENTS.txt"
+          fi
+          (cd "$evidence" && sha256sum go-toolchain-*.txt > go-license.sha256)
+          go version -m "$RUNNER_TEMP/wardpanel-independent-api" > "$evidence/go-build-info.txt"
+      - name: Archive independent build evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: independent-build-evidence
+          path: ${{ runner.temp }}/wardpanel-independent-build/
+          if-no-files-found: error

@@ -1,0 +1,15 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+const response=await fetch('http://127.0.0.1:4173/',{redirect:'error'});
+assert.equal(response.status,200);
+const csp=response.headers.get('content-security-policy')??'';
+for(const rule of ["default-src 'none'","script-src 'self'","connect-src 'self'","object-src 'none'","base-uri 'none'","frame-ancestors 'none'","form-action 'none'"])assert.ok(csp.split(';').map(s=>s.trim()).includes(rule),rule);
+assert.ok(!csp.includes("'unsafe-eval'"));
+assert.equal(response.headers.get('x-frame-options'),'DENY');
+assert.equal(response.headers.get('x-content-type-options'),'nosniff');
+assert.equal(response.headers.get('referrer-policy'),'no-referrer');
+assert.equal(response.headers.get('cross-origin-resource-policy'),'same-origin');
+assert.equal(response.headers.get('cache-control'),'no-store');
+await fs.mkdir('browser-evidence',{recursive:true});
+await fs.writeFile('browser-evidence/preview-headers.json',JSON.stringify(Object.fromEntries(response.headers),null,2));
+console.log('PREVIEW_SECURITY_HEADERS_PASS');
