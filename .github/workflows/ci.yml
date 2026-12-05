@@ -54,6 +54,9 @@ jobs:
           trap - EXIT
 
   web-foundation:
+    permissions:
+      contents: read
+      actions: read
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     defaults:
@@ -72,14 +75,23 @@ jobs:
         with:
           go-version: '1.27.4'
           cache: false
-      - name: Resolve candidate lockfile without scripts
+      - name: Restore verified dependency lockfile
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           test "$(node -v)" = v22.23.5
           test "$(id -u)" -ne 0
           if test ! -f package-lock.json; then
-            npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+            gh api /repos/trade3403/panel/actions/artifacts/15904645880/zip > "$RUNNER_TEMP/wardpanel-lock-evidence.zip"
+            echo "f554d8656b2412eb4448af428be71af9d553fe15fef6dc5880eb7a77535c3555  $RUNNER_TEMP/wardpanel-lock-evidence.zip" | sha256sum -c -
+            unzip -p "$RUNNER_TEMP/wardpanel-lock-evidence.zip" package-lock.json > package-lock.json
           fi
+          echo "51f00beb459f17b32519a009bb7790686a2548aa3ef1f67a6e2e0f2e0998e8c2  package-lock.json" | sha256sum -c -
+      - name: Check dependency policy and install without scripts
+        run: |
+          set -euo pipefail
+          node scripts/check-lock.mjs
           npm ci --ignore-scripts --no-audit --no-fund
           npm sbom --sbom-format=spdx > sbom.spdx.json
       - name: Audit npm dependencies
@@ -112,3 +124,26 @@ jobs:
           curl --noproxy '*' -fsS --retry 10 --retry-connrefused --retry-delay 1 --max-time 3 http://127.0.0.1:4173/ | grep -F '<title>WardPanel</title>'
           curl --noproxy '*' -fsS --retry 10 --retry-connrefused --retry-delay 1 --max-time 3 http://127.0.0.1:4173/healthz | grep -Fx '{"status":"ok"}'
           test "$(curl --noproxy '*' -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:4173/healthz)" = 405
+      - name: Real Chromium browser acceptance
+        run: |
+          set -euo pipefail
+          command -v google-chrome
+          google-chrome --version
+          (cd .. && go build -trimpath -o "$RUNNER_TEMP/wardpanel-api" ./cmd/panel-api)
+          "$RUNNER_TEMP/wardpanel-api" &
+          api=$!
+          node node_modules/vite/bin/vite.js preview &
+          ui=$!
+          trap 'kill "$api" "$ui" 2>/dev/null || true; wait "$api" "$ui" 2>/dev/null || true' EXIT
+          curl --noproxy '*' -fsS --retry 10 --retry-connrefused --retry-delay 1 --max-time 3 http://127.0.0.1:4173/healthz
+          node tests/browser.mjs
+          kill -TERM "$api"
+          wait "$api"
+          node tests/browser.mjs --offline
+      - name: Save browser evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: browser-acceptance
+          path: web/browser-evidence/
+          if-no-files-found: warn

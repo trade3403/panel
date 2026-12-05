@@ -18,3 +18,9 @@ MIT/BSD/Apache 复用需保留适用声明与 NOTICE；不改变第三方组件�
 ## A1 第二批候选依赖
 
 React/react-dom 19.3.1、Ant Design 6.7.2、Vite 8.4.1、TypeScript 5.9.3、@types/react 与 @types/react-dom 19.3.0；直接版本固定，不代表传递依赖已锁定。Node 22.23.5（https://nodejs.org/en/blog/release/v22.23.5），setup-node v4 SHA 49933ea5288caeca8642d1e84afbd3f7d6820020，upload-artifact v4 SHA ea165f8d65b6e75b540449e92b4886f43607fa02。候选 npm 依赖从公共 registry 解析，禁用 lifecycle scripts；生成 lockfile、SPDX SBOM 与 npm audit 报告后再审核许可证、传递依赖和漏洞。当前环境无法连接 npm，不伪造锁文件；CI 产出候选锁文件，不自动写回仓库。完整许可证与安全审查仍为 BLOCKED，不能发行。
+
+## A1 第三批实查（前批 CI 47455169950）
+
+已下载 artifact 15904645880 并本地解析，ZIP SHA256 f554d8656b2412eb4448af428be71af9d553fe15fef6dc5880eb7a77535c3555；package-lock.json SHA256 51f00beb459f17b32519a009bb7790686a2548aa3ef1f67a6e2e0f2e0998e8c2；118 个非根锁定条目均为 npmjs HTTPS URL 且声明 SHA512 integrity。许可证元数据：MIT 102、MPL-2.0 12、Apache-2.0 2、ISC 1、BSD-3-Clause 1。MPL-2.0 均为 lightningcss 开发依赖及其可选平台包；Apache-2.0 为 detect-libc 和 typescript，均为开发依赖。不得将 MPL 组件重许可为 MIT，发布前需核实实际分发物及对应源代码、NOTICE、许可证义务。元数据不是完整法律审查。SPDX 2.3 SBOM 94 个 packages（当前平台），npm audit 元数据总计 0 漏洞（当次报告）；不表示无未知漏洞。CI 每次重新审计。
+
+当前 connector 无法直接将下载的 65986 字节锁文件从本地工作容器上传入库，暂用只读 actions:read 下载固定制品并校验 ZIP 与锁文件哈希；制品到期 2027-03-05，必须提前回填锁文件原文。禁止重新解析浮动版本作为降级路径。第三方许可全文/实际分发物审查仍 BLOCKED。
