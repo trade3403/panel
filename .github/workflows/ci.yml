@@ -50,6 +50,8 @@ jobs:
           set -euo pipefail
           go test ./internal/authprotocol -run '^$' -fuzz '^FuzzRawEnvelope$' -fuzztime=15s -parallel=2
           go test ./internal/authprotocol -run '^$' -fuzz '^FuzzRawRequest$' -fuzztime=15s -parallel=2
+      - name: Candidate SQLite transaction contract
+        run: python3 scripts/ci/sqlite-contract-test.py
       - name: Build
         run: go build -trimpath -o "$RUNNER_TEMP/wardpanel-api" ./cmd/panel-api
       - name: Loopback smoke test
