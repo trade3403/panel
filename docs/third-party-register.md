@@ -1,0 +1,16 @@
+# 第三方许可证登记（2026-12-05）
+范围：本次通过 GitHub 获取指定 commit 下完整 LICENSE 内容，记录 blob SHA。未导入这些项目的任何源码、素材、脚本或规则库。根许可证不代表全部依赖及文件的许可。最终引入审批须补齐逐文件与传递依赖审查。
+
+| 项目 | 固定 commit | LICENSE blob SHA | 许可 / 使用方式 |
+|---|---|---|---|
+| acepanel/panel | 6607f8d6f2c56a736eeeacdd93821f3f761c5dba | f84ca8d4cc64af2780ee848eb85b2bea72dd21bf | BSD-3-Clause 风格，含中文免责声明；仅研究，复用前审查全部条款 |
+| teknik-github/zenspanel | eb802cc1d21e505b0b88ca174087cf34a6de75c5 | 48028d3f521a62024f65a907d560d7d4067d5f46 | MIT；仅研究 |
+| jhd3197/ServerKit | 8a6da421e415305b1302215ca80f30355ac1a6aa | af4b89550cd27c8604106e060dc27d59b219b4ab | MIT；仅研究 |
+| 1Panel-dev/1Panel | 283ce138757092ef1a7688589010d1a45e8dba84 | f288702d2fa16d3cdf0035b15a9fcbc552cd88e7 | GPL-3.0；独立实现功能，不复制实现 |
+| midoks/mdserver-web | 5b641b908c45425924e49acb9b62ff95381e92fc | f37a89ca4c2dfd40493f5e5e0f809ccc1552b63c | Apache-2.0；仅研究 |
+| coollabsio/coolify | 7fa9d342e62733461726c49abb12b5635c7f477a | e3cc59461d6f83676efd1eb85ae82384a10de2a5 | Apache-2.0；仅研究 |
+| aaPanel/BaoTa | 44e6d055aecf93aa633a85c7053c61e62cd40801 | 未记录 | 自定义许可；已有前期抽样，完整复核仍待完成；只研究公开功能，不移植代码 |
+
+首批运行时代码只使用 Go 标准库，没有第三方 Go module。工具链拟锁定 Go 1.27.4（官方 https://go.dev/doc/devel/release 2026-11-10 安全修复版）；具体下载与编译待 CI 验证。CI 使用 actions/checkout v4 commit 11d5960a326750d5838078e36cf38b85af677262 和 actions/setup-go v5 commit 40f1582b2485089dde7abd97c1529aa768e1baff（GitHub 标签解析，固定 SHA）。CI 工具的许可证及传递依赖仍待完整登记，不能视为发行组件审查完成。React/Ant Design/Vite 未引入，锁定版本和依赖许可待前端批次审查。
+
+MIT/BSD/Apache 复用需保留适用声明与 NOTICE；不改变第三方组件的原始许可。所有引入项需记录来源、版本、许可证、用途、依赖、审批与安全状态。待完成项阻止生产发布。

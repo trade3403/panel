@@ -1,0 +1,54 @@
+name: WardPanel foundation CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: foundation-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  go-foundation:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      GOTOOLCHAIN: local
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version: '1.27.4'
+          cache: false
+      - name: Verify toolchain and non-root runner
+        run: |
+          set -euo pipefail
+          go version
+          test "$(go env GOVERSION)" = go1.27.4
+          test "$(id -u)" -ne 0
+      - name: Format and vet
+        run: |
+          set -euo pipefail
+          test -z "$(gofmt -l cmd internal)"
+          go vet ./...
+      - name: Unit and race tests
+        run: go test -race -count=1 -v ./...
+      - name: Build
+        run: go build -trimpath -o "$RUNNER_TEMP/wardpanel-api" ./cmd/panel-api
+      - name: Loopback smoke test
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/wardpanel-api" &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true' EXIT
+          curl --noproxy '*' --fail --silent --show-error --retry 10 --retry-connrefused --retry-delay 1 --max-time 3 http://127.0.0.1:17800/healthz | grep -Fx '{"status":"ok"}'
+          test "$(curl --noproxy '*' -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:17800/healthz)" = 405
+          test "$(curl --noproxy '*' -s -o /dev/null -w '%{http_code}' http://127.0.0.1:17800/api/v1/sites)" = 404
+          kill -TERM "$pid"
+          wait "$pid"
+          trap - EXIT
