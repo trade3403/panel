@@ -149,3 +149,45 @@ jobs:
           name: browser-acceptance
           path: web/browser-evidence/
           if-no-files-found: warn
+
+  linux-isolation:
+    # Never execute this privileged VM fixture on a self-hosted or fork PR runner.
+    if: github.event_name == 'push' && github.repository == 'trade3403/panel' && github.ref == 'refs/heads/feat/a1-secure-foundation'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      GOTOOLCHAIN: local
+      CGO_ENABLED: '0'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version: '1.27.4'
+          cache: false
+      - name: Build isolated development API candidate
+        run: |
+          set -euo pipefail
+          test "$(go env GOVERSION)" = go1.27.4
+          mkdir -p "$RUNNER_TEMP/wardpanel-linux-evidence"
+          go build -trimpath -buildvcs=true -o "$RUNNER_TEMP/wardpanel-api" ./cmd/panel-api
+          sha256sum "$RUNNER_TEMP/wardpanel-api" | tee "$RUNNER_TEMP/wardpanel-linux-evidence/binary.sha256"
+          go version -m "$RUNNER_TEMP/wardpanel-api" | tee "$RUNNER_TEMP/wardpanel-linux-evidence/build-info.txt"
+          readelf -l "$RUNNER_TEMP/wardpanel-api" > "$RUNNER_TEMP/wardpanel-linux-evidence/elf.txt"
+          if grep -q 'INTERP' "$RUNNER_TEMP/wardpanel-linux-evidence/elf.txt"; then
+            echo "Unexpected dynamic interpreter"
+            exit 1
+          fi
+      - name: Real systemd sandbox and non-root process acceptance
+        run: |
+          set -euo pipefail
+          bash -n scripts/ci/linux-isolation.sh
+          bash scripts/ci/linux-isolation.sh "$RUNNER_TEMP/wardpanel-api" "$RUNNER_TEMP/wardpanel-linux-evidence"
+      - name: Archive Linux isolation evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: linux-isolation-evidence
+          path: ${{ runner.temp }}/wardpanel-linux-evidence/
+          if-no-files-found: warn

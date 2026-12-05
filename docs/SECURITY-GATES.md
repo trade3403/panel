@@ -1,0 +1,27 @@
+# WardPanel 安全验收矩阵（开发门禁）
+状态更新基准：2026-12-05，commit 28c48b3050a04700f027ff74af081e0e65987d5a / CI 47458725865。
+PASS 表示指定有限检查有证据，PENDING 表示已实现测试但未收到成功证据，BLOCKED 表示未实现或缺少环境/审查。单个检查通过不等于对应 SEC 全量通过。每次更新须绑定真实 commit/run/job、日志/制品、环境及范围；失败保留历史。
+| 门禁 | 检查 | 状态 | 证据/缺口 |
+|---|---|---|---|
+| A0 | 产品方向与自主许可 | PASS | 用户确认 MIT、全 Go、React+Ant Design、全自研功能免费 |
+| A0 | 竞品调用链、安全公告、专业安全项目 | BLOCKED | 已有抽样和许可登记；完整研究未完成 |
+| A0 | 第三方实际分发物、许可证全文 | BLOCKED | 118 项 lock 及 SBOM、初步许可证元数据审核，仍缺全文与分发合规 |
+| A1 | Go 格式/vet/race/build | PASS | 47458725865 / 145478646347 |
+| A1 | 固定 lock、npm ci、高危审计门禁 | PASS | 47458725865 / 145478646035；不证明不存在未知漏洞 |
+| A1 | 真实浏览器与后端 HTTP 联调 | PASS | 同一 Web job，12 条 BROWSER_PASS |
+| A1 | HTTP 路由拒绝与 fuzz | PASS | 同一 Go job，631089 次执行，15s；开发健康接口有限范围 |
+| A1/SEC-01 | 真实 root 拒绝与动态用户进程隔离 | PENDING | 本批 linux-isolation job，等待真实 CI |
+| A1/SEC-01 | 真实进程 cap/NNP、合成文件和 socket 限制 | PENDING | 同上；不包含未来 authz/exec |
+| A1/SEC-10 | 回环地址与停止后监听检查 | PENDING | 同上；公网 TLS、限流、SSRF、出站控制未实现 |
+| A1 | 供应链：二进制 ELF/哈希/构建信息 | PENDING | 本批 CI；尚未证明完全可重复构建或签名 |
+| A1 | 完整 secret/SAST/Go 漏洞扫描与独立审核 | BLOCKED | 尚未配置和验收 |
+| SEC-01/02/03/07 | 独立授权、特权动作、失陷与事务恢复 | BLOCKED | A2 尚未启动 |
+| SEC-08 | 认证/凭据/会话/CSRF | BLOCKED | A3 尚未启动 |
+| SEC-04/05 | 文件与站点隔离 | BLOCKED | A4 尚未启动 |
+| SEC-06 | 签名更新及恢复 | BLOCKED | A6 尚未启动 |
+| SEC-09/10 | 离线备份恢复及网络防护 | BLOCKED | A7 尚未启动 |
+| SEC-11 | 容器/插件边界 | BLOCKED | A8 尚未启动 |
+| SEC-12 | 多节点/AI 权限 | BLOCKED | A10/A11 尚未启动 |
+| Release | 生产安装、升级、卸载、灾难恢复、独立安全审计 | BLOCKED | A9 发行前全量证据；禁止生产部署 |
+
+第五批后续：先核实真实 linux-isolation 结果；失败修正重测，不重复运行中任务。随后补齐 A0 研究与许可证、secret/SAST/Go 漏洞门禁，评估正式 A1 放行。任何后续放行需符合 README A0–A11 的约束，不因 CI 绿色跳过未完成门禁。
