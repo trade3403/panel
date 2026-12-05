@@ -9,3 +9,11 @@
 | teknik-github/zenspanel eb802cc1d21e505b0b88ca174087cf34a6de75c5 | agent/safe/safe.go / 72fe0b5e27c0294988fc47d054b2a694b91e5c51 | 76 行文件获取，Username、DBIdent、DBPassword、Domain、PHPVersion、ExtName 参数验证入口定位；WardPanel 独立制定严格动作 schema 与负向测试。 |
 
 以上是文件/方法及根许可核对，并非完整逐行调用链、安全公告或实际对比测试。尚未完成其他参考项目调用链扩展、专业安全项目及公告核对、授权竞品实装；A0 保持 BLOCKED。没有任何安全优越性结论。
+
+## 第九批专业安全项目研究（仅文档/设计原则）
+| 参考固定 commit | 文件与 blob | 独立设计取舍 |
+|---|---|---|
+| sudo-project/sudo a7380df3fe05e5a556900cb9e140937600988aec | README.md 06f296df144e6a81ff27c219546b5c10b9dfb8f6 | 最少权限、记录特权活动；WardPanel 不向 API 提供 sudo 或通用命令接口，使用封闭动作目录。 |
+| open-policy-agent/opa 0a793606112067966e1a40cbb8d548cd7abba09f | README.md 860399b5b7ac265f89508796831990a45eb485c4 | 上下文敏感策略判定；独立授权服务与执行器分别验证主体、资源、动作和批准，不引入 OPA 运行时。 |
+| theupdateframework/specification e2bc7d83d0740aaae8dd7133dd4f237ce3d86b16 | tuf-spec.md 8b0a5710229bc0085b3df6047457aafb1458ec2a | 版本 1.0.37，安全更新框架；A6 需核对签名信任根、过期、回滚和密钥轮换的规范章节；本轮仅获取规范并核对范围、版本。 |
+未进行上述项目完整源码审计或引入依赖；安全公告、其他参考面板完整调用链、授权竞品实装仍为缺口。设计参考不构成安全证明。

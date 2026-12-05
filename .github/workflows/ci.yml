@@ -128,6 +128,11 @@ jobs:
           node scripts/build-evidence.mjs first
           npm run build
           node scripts/build-evidence.mjs second
+      - name: Verify published npm provenance and assemble candidate notices
+        run: |
+          set -euo pipefail
+          node --test tests/notice-evidence.test.mjs
+          node scripts/notice-evidence.mjs
       - name: Archive installed license and build evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

@@ -1,5 +1,5 @@
 # WardPanel 安全验收矩阵（开发门禁）
-状态更新基准：2026-12-05，commit b30516ef86f9b257f27a9c22c574066ede64247d / CI 47464154362。
+状态更新基准：2026-12-05，commit c2264f05e4f8dbce222ec3bbef70bbf7ddecfeef / CI 47465395153。
 PASS 表示指定有限检查有证据，PENDING 表示已实现测试但未收到成功证据，BLOCKED 表示未实现或缺少环境/审查。单个检查通过不等于对应 SEC 全量通过。每次更新须绑定真实 commit/run/job、日志/制品、环境及范围；失败保留历史。
 | 门禁 | 检查 | 状态 | 证据/缺口 |
 |---|---|---|---|
@@ -18,7 +18,8 @@ PASS 表示指定有限检查有证据，PENDING 表示已实现测试但未收�
 | A1 | 前端危险 API 静态限制与本地预览 CSP | PASS | 47464154362 / 145496661317，FRONTEND_POLICY_PASS、PREVIEW_SECURITY_HEADERS_PASS、真实浏览器通过 |
 | A1 | Workflow actionlint 和固定 CI 权限策略 | PASS | 47464154362 / 145496661649，3 组回归、WORKFLOW_POLICY_PASS、17 commits 扫描无泄漏 |
 | A0/A1 | 已安装依赖许可文本归档 | PASS | 47464154362 / 145496661317，93 安装、25 可选未安装、4 根文本缺失；artifact 15908543355；非合规批准 |
-| A1 | 同一 runner 重复构建及实际 bundle 模块库存 | PENDING | 第八批，待真实 CI；不等同跨环境独立复现 |
+| A1 | 同一 runner 重复构建及实际 bundle 模块库存 | PASS | 47465395153 / 145500788947、145500788956，GO/WEB_REPEAT_BUILD_IDENTICAL，3 文件、35 包、0 未识别路径；非跨环境复现 |
+| A0/A1 | 精确 npm 发布元数据与候选 NOTICE | PENDING | 第九批：锁定 integrity、发布 gitHead 上游许可候选及真实 bundle 清单 |
 | A0/A1 | 四项许可文本缺失处理 | BLOCKED | 已取得 is-mobile README 原文与 Rolldown 上游 LICENSE/THIRD-PARTY-LICENSE；icons-svg 4.6.0 版本匹配许可及 bundle 归属待核实 |
 | A1 | 完整安全扫描与独立审核 | BLOCKED | 扫描工具覆盖有限；前端 SAST、CI/工具链全面审查及独立审核仍待完成 |
 | SEC-01/02/03/07 | 独立授权、特权动作、失陷与事务恢复 | BLOCKED | A2 尚未启动 |
