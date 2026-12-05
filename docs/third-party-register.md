@@ -42,3 +42,5 @@ Run 47464154362 artifact 15908543355，ZIP SHA256 d9117b598c7cb431a9a1be45e25fcf
 第八批 Run 47465395153 实际 bundle 35 项映射包，0 未识别模块路径、2 缺文本运行时项（icons-svg、is-mobile）；Linux/Web 同 runner 重复构建一致。第九批针对两项运行时包从公共 npm 精确版本端点核对 tarball/integrity/name/version/license 与锁文件和安装库存一致，使用白名单仓库及发布 gitHead 读取候选原文，不接受 master 替代，不自行生成许可原文。生成仅供审核的第三方 NOTICE 与缺口索引；没有自动合规批准，仍需审查真实分发物、dev 原生工具传递义务及版本来源真实性。
 
 第九批真实制品 15909032505 验证：icons-svg 4.6.0 发布 gitHead 7f2516ac91226d2b41f93b35cb5197c8d94f7189，LICENSE SHA256 5d367fb0a07340571542eb4ee8eb1add62d37b71bad6786a57c2e9a86bf76c70，GitHub blob dfe5c2183e82554ef991024afb81baac82c7e10a；is-mobile 5.0.0 gitHead 2708dd8f07d91f354a46b8dff3053abb6b840067，README 许可段 SHA256 66aa9feab8bb39aceebd69f2a357015d57ceab486d3c7a19ff8d3d4110a6d101，README blob 74b3b263d598ae96df0bce9cbc477cdd99fb8acd。两项准确版本及 tarball integrity 匹配，35 映射包候选文本完整。第十批固定发布 commit、来源 URL、原文 SHA256，禁止来源漂移与候选缺口；保存上游原文。此证据不等同全部分发合规/独立法律审核。
+
+第十批 Run 47467347618 Web job 145507317426 真实固定许可来源验收通过，artifact 15909949059，35 包候选、2 精确来源、0 缺口。第十一批同时核验入库许可原文与固定哈希，不依赖之前制品作为永久文件。人工许可审查及原生构建工具分发义务保持未完成。

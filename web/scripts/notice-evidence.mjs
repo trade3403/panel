@@ -132,6 +132,9 @@ async function main(){
       }
     }
     validatePinnedSource(pkg,manifest,item.candidates);
+    const localName=pkg.name==='is-mobile'?'is-mobile-v5.0.0-README-LICENSE.txt':'icons-svg-4.6.0-LICENSE.txt';
+    const localText=fs.readFileSync(path.join('..','docs','licenses',localName));
+    assert.equal(sha256(localText),pins[pkg.name].sha256,'Committed license text differs from pinned source');
     supplemental[mod.path]=item.candidates;
     provenance.push({...item,candidates:item.candidates.map(({source,sha256})=>({source,sha256}))});
   }

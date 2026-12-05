@@ -67,6 +67,8 @@ jobs:
 
   web-foundation:
     runs-on: ubuntu-24.04
+    outputs:
+      build_sha256: ${{ steps.web_digest.outputs.sha256 }}
     timeout-minutes: 20
     defaults:
       run:
@@ -133,6 +135,14 @@ jobs:
           set -euo pipefail
           node --test tests/notice-evidence.test.mjs
           node scripts/notice-evidence.mjs
+      - name: Record canonical web output digest
+        id: web_digest
+        run: |
+          set -euo pipefail
+          node scripts/dist-digest.mjs | tee license-evidence/dist-digest.json
+          digest="$(node -p "JSON.parse(require('fs').readFileSync('license-evidence/dist-digest.json','utf8')).sha256")"
+          [[ "$digest" =~ ^[0-9a-f]{64}$ ]]
+          printf 'sha256=%s\n' "$digest" >> "$GITHUB_OUTPUT"
       - name: Archive installed license and build evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -182,6 +192,8 @@ jobs:
     if: github.event_name == 'push' && github.repository == 'trade3403/panel' && github.ref == 'refs/heads/feat/a1-secure-foundation'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    outputs:
+      build_sha256: ${{ steps.go_digest.outputs.sha256 }}
     env:
       GOTOOLCHAIN: local
       CGO_ENABLED: '0'
@@ -194,6 +206,7 @@ jobs:
           go-version: '1.27.4'
           cache: false
       - name: Build isolated development API candidate
+        id: go_digest
         run: |
           set -euo pipefail
           test "$(go env GOVERSION)" = go1.27.4
@@ -203,6 +216,9 @@ jobs:
           cmp "$RUNNER_TEMP/wardpanel-api" "$RUNNER_TEMP/wardpanel-api-repeat"
           echo GO_REPEAT_BUILD_IDENTICAL | tee "$RUNNER_TEMP/wardpanel-linux-evidence/repeat-build.txt"
           sha256sum "$RUNNER_TEMP/wardpanel-api" | tee "$RUNNER_TEMP/wardpanel-linux-evidence/binary.sha256"
+          digest="$(cut -d ' ' -f1 "$RUNNER_TEMP/wardpanel-linux-evidence/binary.sha256")"
+          [[ "$digest" =~ ^[0-9a-f]{64}$ ]]
+          printf 'sha256=%s\n' "$digest" >> "$GITHUB_OUTPUT"
           go version -m "$RUNNER_TEMP/wardpanel-api" | tee "$RUNNER_TEMP/wardpanel-linux-evidence/build-info.txt"
           readelf -l "$RUNNER_TEMP/wardpanel-api" > "$RUNNER_TEMP/wardpanel-linux-evidence/elf.txt"
           if grep -q 'INTERP' "$RUNNER_TEMP/wardpanel-linux-evidence/elf.txt"; then
@@ -280,4 +296,56 @@ jobs:
         with:
           name: security-scan-evidence
           path: ${{ runner.temp }}/wardpanel-scan-evidence/
+          if-no-files-found: error
+
+  independent-build:
+    if: github.event_name == 'push' && github.repository == 'trade3403/panel' && github.ref == 'refs/heads/feat/a1-secure-foundation'
+    needs: [web-foundation, linux-isolation]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      GOTOOLCHAIN: local
+      CGO_ENABLED: '0'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version: '1.27.4'
+          cache: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22.23.5'
+      - name: Rebuild Go and web on separate hosted VM
+        env:
+          EXPECTED_GO: ${{ needs.linux-isolation.outputs.build_sha256 }}
+          EXPECTED_WEB: ${{ needs.web-foundation.outputs.build_sha256 }}
+          WARDPANEL_BUILD_EVIDENCE: '1'
+        run: |
+          set -euo pipefail
+          test "$(id -u)" -ne 0
+          test "$(go env GOVERSION)" = go1.27.4
+          test "$(node -v)" = v22.23.5
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          [[ "$EXPECTED_GO" =~ ^[0-9a-f]{64}$ ]]
+          [[ "$EXPECTED_WEB" =~ ^[0-9a-f]{64}$ ]]
+          evidence="$RUNNER_TEMP/wardpanel-independent-build"
+          mkdir -p "$evidence"
+          go build -trimpath -buildvcs=true -o "$RUNNER_TEMP/wardpanel-independent-api" ./cmd/panel-api
+          sha256sum "$RUNNER_TEMP/wardpanel-independent-api" | tee "$evidence/go.sha256"
+          (cd web && node scripts/check-lock.mjs && npm ci --ignore-scripts --no-audit --no-fund && npm run build && node scripts/dist-digest.mjs) > "$evidence/web-build.log" 2>&1 || { cat "$evidence/web-build.log"; exit 1; }
+          (cd web && node scripts/dist-digest.mjs) | tee "$evidence/web-digest.json"
+          actual_go="$(cut -d ' ' -f1 "$evidence/go.sha256")"
+          actual_web="$(node -p "JSON.parse(require('fs').readFileSync(process.argv[1],'utf8')).sha256" "$evidence/web-digest.json")"
+          printf 'commit=%s\nexpected_go=%s\nactual_go=%s\nexpected_web=%s\nactual_web=%s\n' "$GITHUB_SHA" "$EXPECTED_GO" "$actual_go" "$EXPECTED_WEB" "$actual_web" | tee "$evidence/comparison.txt"
+          test "$actual_go" = "$EXPECTED_GO"
+          test "$actual_web" = "$EXPECTED_WEB"
+          echo INDEPENDENT_BUILD_PASS | tee "$evidence/result.txt"
+      - name: Archive independent build evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: independent-build-evidence
+          path: ${{ runner.temp }}/wardpanel-independent-build/
           if-no-files-found: error
