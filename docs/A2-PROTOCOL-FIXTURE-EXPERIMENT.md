@@ -15,3 +15,8 @@
 c13656ce4e55ccad2571ea8d189ac769b1dbd2cc / 47481387092：Go 145552930366、Web 145552930398、Security 145552930124 success，Linux 145552930968 和 independent-build 145553161696 skipped。Go 日志：TestFixtureGrantBinding 19 个负向子测试、TestCanonicalFixture 16 个负向子测试及 FuzzFixtureCanonical 3 个 seed 均通过。
 ## A2.3 并发防重放模型（待 CI）
 新增 test-only replay_test.go，以单进程 mutex 原子关联 nonce 与请求 reservation；所有调用先执行完整签名/上下文验证。相同已接受请求只返回 existing，不授权重复操作；不同请求复用 nonce、相同请求 ID 的不同资源或主体拒绝；新的合法重试 nonce 同样消费。六组顺序子测试和三组各 64 goroutine 的并发测试，检查单一 new、其余 existing 或 denied 以及账本计数。仅内存模型，无真实动作、无终态结果持久化、无跨进程或重启防重放，不证明系统级恰好一次执行。受信上下文仍为合成输入。无依赖变化，不改 A1 PR 或 main；本批 CI 结果待验收。
+
+## A2.3 验收
+9eda7b14754e0382698e0796f1ac943f214bd2f4 / 47482399925：Go 145556154619、Web 145556154630、Security 145556154395 success；Linux 145556156253 与 independent-build 145556431268 skipped。真实 Go 日志 TestFixtureReplayLedger 6/6 与 TestFixtureConcurrentReservation 3/3 success（每组 64 协程，共 192）；未证明跨进程或重启持久化。
+## A2.4 持久预约账本实验（待 CI）
+新增 snapshot_test.go，仅 _test.go 及临时测试目录，使用 Go 标准库文件快照作为持久化语义实验，不是既定 SQLite 实现，未引入未经审核的新数据库依赖。固定 schema、容量上限、规范编码与 SHA256 校验、nonce 和 request 关联不变量；有效请求先验签，再在单写者 mutex 内生成新快照，临时文件写入、Sync、Close、同目录 Rename、目录 Sync 均成功才返回 new/existing。写失败阻断实例，显式重开才恢复。测试包含重开后重放、重试 nonce 持久、拒绝覆盖旧账本、注入 rename 前失败、丢失/截断/校验不符/尾随/超限/孤立 nonce。校验和仅检测意外损坏，不能防恶意写入；单进程单写者、测试目录，不提供跨进程锁、事务回滚、真实崩溃/断电保证或系统执行；未模拟 rename 后失败的结果不确定窗口，后续单独测试。正式 SQLite、持久事务状态机、独立授权、特权代码仍待审核及验收。本批结果待 CI。
