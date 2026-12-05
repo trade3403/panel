@@ -9,6 +9,7 @@ import (
 	"errors"
 	"math"
 	"regexp"
+	"strconv"
 	"time"
 
 	"github.com/trade3403/panel/internal/authprotocol"
@@ -50,6 +51,13 @@ func validReservation(c authprotocol.Claims) bool {
 		resourcePattern.MatchString(c.ResourceID) && idPattern.MatchString(c.RequestID) &&
 		digestPattern.MatchString(c.Digest) && idPattern.MatchString(c.Nonce) &&
 		c.Generation > 0 && c.Generation <= math.MaxInt64 && c.Policy > 0 && c.Policy <= math.MaxInt64
+}
+
+// Compare canonical decimal representations rather than narrowing a uint64
+// to a SQLite signed INTEGER. Invalid or out-of-range values never match.
+func matchesSQLiteRevision(stored int64, claimed uint64) bool {
+	return stored > 0 && claimed > 0 && claimed <= math.MaxInt64 &&
+		strconv.FormatInt(stored, 10) == strconv.FormatUint(claimed, 10)
 }
 
 func checkConnection(ctx context.Context, conn *sql.Conn) error {
@@ -134,7 +142,7 @@ func reserve(ctx context.Context, conn *sql.Conn, c authprotocol.Claims) (Result
 	if err != nil {
 		return unavailable, ErrUnavailable
 	}
-	if subject != c.Subject || generation != int64(c.Generation) || policy != int64(c.Policy) {
+	if subject != c.Subject || !matchesSQLiteRevision(generation, c.Generation) || !matchesSQLiteRevision(policy, c.Policy) {
 		return denied, nil
 	}
 	var oldResource, oldSubject, action, digest, state string

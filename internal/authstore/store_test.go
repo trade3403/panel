@@ -72,3 +72,27 @@ func TestMissingDatabaseFailsClosed(t *testing.T) {
 		}
 	}
 }
+
+func TestSQLiteRevisionComparison(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		stored  int64
+		claimed uint64
+		want    bool
+	}{
+		{"match", 1, 1, true},
+		{"different", 2, 1, false},
+		{"zero", 0, 0, false},
+		{"negative", -1, math.MaxUint64, false},
+		{"signed minimum", math.MinInt64, uint64(1) << 63, false},
+		{"signed maximum", math.MaxInt64, math.MaxInt64, true},
+		{"unsigned overflow", math.MaxInt64, uint64(1) << 63, false},
+		{"unsigned maximum", math.MaxInt64, math.MaxUint64, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := matchesSQLiteRevision(tc.stored, tc.claimed); got != tc.want {
+				t.Fatalf("comparison = %t, want %t", got, tc.want)
+			}
+		})
+	}
+}

@@ -11,3 +11,6 @@ a3913edb193a06ed1d15105f6898b67fd358ede5 / 47491369881：Go 145584642424、Web 1
 
 ### 驱动初筛（非批准）
 modernc.org/sqlite v1.64.0（https://pkg.go.dev/modernc.org/sqlite@v1.64.0）为无 cgo 候选，需审查 libc、生成物、SQLite/扩展与传递依赖；github.com/ncruces/go-sqlite3（https://github.com/ncruces/go-sqlite3）上游提供 database/sql、wasm2go 路线，需固定版本和审查生成物。二者尚未完成 module graph、sumdb、许可证全文、漏洞、CGO_ENABLED=0 构建和真实 Go SQLite 行为验证，不作性能比较、不改变 go.mod。独立审核和特权实施门禁不变。
+
+## 第二批首次 CI 失败及修复（待复测）
+4ece4f259e641d55268d7a956aa8990bcb1f6863 / 47492413532：Go 145587912283、Web 145587912418 success；Security 145587912426 在 Go static security analysis 失败，Linux 145587913827 和 independent-build 145588235612 skipped。Go 实际日志 TestReservationInputBounds 14/14、TestMissingDatabaseFailsClosed、SQLite 六项通过。已下载安全制品 15921610471，ZIP SHA256 4c2ace74f1256f8375dfc4898dfc538df385c2346fad7ef42292925e7ebbfec0 与 GitHub digest 一致；gosec 2.30.0 JSON 两项 HIGH/MEDIUM-confidence G115，store.go L137，uint64 -> int64 generation/policy 窄化转换。上层已有边界校验，不能据此断言真实可利用溢出；本批删除两处窄化，采用正值、上界检查与规范十进制表示比较，补八个边界用例（包括 signed min/max、unsigned max）。不使用 nosec，不排除规则、不降低扫描门禁。仍未注册 SQLite Go 驱动；真实驱动集成待审核。修复结果待 CI。
