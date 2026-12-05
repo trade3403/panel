@@ -5,3 +5,8 @@
 
 ## 首次 CI 失败与修复
 15b0d91f1c37b175929f93105180aeeedbc28b9e / 47479324759：Web 与 Security 通过，Go job 145546249408 在 Format and vet 的 gofmt -l 检查失败，后续 Go 测试未执行；Linux 与 independent-build 按分支策略跳过。根据真实 gofmt -d 日志修正 16 行 map 字段的空格对齐，不改协议逻辑、测试覆盖或安全门禁。复测结果待实际 CI。
+
+## A2.1 复测通过
+ aa52f3e7408481ec589a812f88f1513b6b30c39e / 47480315109，Go 145549425586、Web 145549425435、Security 145549425726 success；Linux 145549427038 和 independent-build 145549697449 skipped。真实 Go 日志 TestCanonicalFixture 16 个负向子测试全过，FuzzFixtureCanonical 三个 seed 全过；原 HTTP health fuzz 635061 executions / 15s，不是授权协议 fuzz 次数。
+## A2.2 待 CI
+新增 signature_test.go：仅测试代码，临时 Ed25519 密钥、固定域分隔、受众/主体/动作/资源/代次/策略/请求 ID/SHA256/nonce 绑定；固定测试时间、最多 60s 有效期、无时钟偏差宽容。16 项字段变化（分别对正确重新签名和旧签名验证），以及篡改签名、错误公钥、不同请求三个子测试。测试中可信参数是合成输入，未实现独立身份源、撤销或密钥轮换、凭证原始字节解析、持久防重放、审批或任何执行器；可重复验签不等于可重复执行。所有结果待 CI。原审查 PR 不变，不授权实际系统操作。
