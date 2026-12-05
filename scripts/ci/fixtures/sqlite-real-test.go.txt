@@ -3,16 +3,19 @@ package authstore
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
-	_ "github.com/ncruces/go-sqlite3/driver"
+	sqlitedriver "github.com/ncruces/go-sqlite3/driver"
 )
 
 func openRealDB(t *testing.T, path string) *sql.DB {
@@ -317,6 +320,245 @@ func TestRealSQLiteAbruptRecovery(t *testing.T) {
 			}
 			assertRealCounts(t, db, [4]int{1, 1, 1, 1})
 			t.Log("SQLITE_ABRUPT_RECOVERY_PASS", tc.mode)
+		})
+	}
+}
+
+// Inject a one-shot driver response error at either side of the actual
+// COMMIT. All SQL and durable writes still use the real SQLite driver.
+type commitFaultConnector struct {
+	driver.Connector
+	after bool
+	fired atomic.Bool
+}
+
+func (c *commitFaultConnector) Connect(ctx context.Context) (driver.Conn, error) {
+	conn, err := c.Connector.Connect(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return &commitFaultConn{Conn: conn, owner: c}, nil
+}
+
+type commitFaultConn struct {
+	driver.Conn
+	owner *commitFaultConnector
+}
+
+func (c *commitFaultConn) ExecContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Result, error) {
+	executor, ok := c.Conn.(driver.ExecerContext)
+	if !ok {
+		return nil, driver.ErrSkip
+	}
+	if query != "COMMIT" || !c.owner.fired.CompareAndSwap(false, true) {
+		return executor.ExecContext(ctx, query, args)
+	}
+	if c.owner.after {
+		if _, err := executor.ExecContext(ctx, query, args); err != nil {
+			return nil, err
+		}
+	}
+	return nil, errors.New("fixture injected commit response failure")
+}
+
+func (c *commitFaultConn) QueryContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Rows, error) {
+	if queryer, ok := c.Conn.(driver.QueryerContext); ok {
+		return queryer.QueryContext(ctx, query, args)
+	}
+	return nil, driver.ErrSkip
+}
+
+func (c *commitFaultConn) PrepareContext(ctx context.Context, query string) (driver.Stmt, error) {
+	if preparer, ok := c.Conn.(driver.ConnPrepareContext); ok {
+		return preparer.PrepareContext(ctx, query)
+	}
+	return c.Conn.Prepare(query)
+}
+
+func TestRealSQLiteCommitResponseFailure(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		after bool
+		want  [4]int
+		retry Outcome
+	}{
+		{"before-commit", false, [4]int{}, New},
+		{"after-commit", true, [4]int{1, 1, 1, 1}, Existing},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			original, path := initRealDB(t)
+			if err := original.Close(); err != nil {
+				t.Fatal(err)
+			}
+			base, err := (&sqlitedriver.SQLite{}).OpenConnector(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			fault := &commitFaultConnector{Connector: base, after: tc.after}
+			db := sql.OpenDB(fault)
+			defer db.Close()
+			db.SetMaxOpenConns(1)
+			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			defer cancel()
+			claims := sampleClaims()
+			store := NewStore(db)
+			r, err := store.ReserveVerified(ctx, claims)
+			if !fault.fired.Load() || err != ErrUnavailable || r != (Result{Outcome: Unavailable}) {
+				t.Fatalf("commit error not rejected: %+v %v", r, err)
+			}
+			// Independent connection observes durable state before retry.
+			check := openRealDB(t, path)
+			assertRealCounts(t, check, tc.want)
+			// Reuse the same pool to verify cleanup/discard permits a
+			// safe retry without a dangling write transaction.
+			r, err = store.ReserveVerified(ctx, claims)
+			if err != nil || r != (Result{Outcome: tc.retry, State: "AUTHORIZED"}) {
+				t.Fatalf("retry after uncertain result: %+v %v", r, err)
+			}
+			assertRealCounts(t, check, [4]int{1, 1, 1, 1})
+			r, err = store.ReserveVerified(ctx, claims)
+			if err != nil || r != (Result{Outcome: Existing, State: "AUTHORIZED"}) {
+				t.Fatalf("duplicate retry: %+v %v", r, err)
+			}
+			assertRealCounts(t, check, [4]int{1, 1, 1, 1})
+			t.Log("SQLITE_COMMIT_RESPONSE_RECOVERY_PASS", tc.name)
+		})
+	}
+}
+
+func waitFixtureFile(ctx context.Context, path string) error {
+	ticker := time.NewTicker(10 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		if _, err := os.Stat(path); err == nil {
+			return nil
+		} else if !os.IsNotExist(err) {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-ticker.C:
+		}
+	}
+}
+
+func TestRealSQLiteCompetitionChild(t *testing.T) {
+	mode := os.Getenv("WARDPANEL_FIXTURE_RACE_MODE")
+	if mode == "" {
+		t.Skip("subprocess helper")
+	}
+	if mode != "same" && mode != "distinct" {
+		t.Fatal("unknown competition mode")
+	}
+	path := os.Getenv("WARDPANEL_FIXTURE_DB")
+	token := os.Getenv("WARDPANEL_FIXTURE_RACE_TOKEN")
+	if path == "" || !idPattern.MatchString(token) {
+		t.Fatal("missing test fixture context")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+	defer cancel()
+	db := openRealDB(t, path)
+	if err := db.PingContext(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path+".ready-"+token, []byte("ready"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := waitFixtureFile(ctx, path+".start"); err != nil {
+		t.Fatal(err)
+	}
+	c := sampleClaims()
+	c.Nonce = token
+	if mode == "distinct" {
+		c.RequestID = token
+	}
+	r, err := NewStore(db).ReserveVerified(ctx, c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fmt.Println("SQLITE_COMPETE_OUTCOME", r.Outcome)
+}
+
+func TestRealSQLiteCrossProcessCompetition(t *testing.T) {
+	for _, mode := range []string{"same", "distinct"} {
+		t.Run(mode, func(t *testing.T) {
+			db, path := initRealDB(t)
+			if err := db.Close(); err != nil {
+				t.Fatal(err)
+			}
+			executable, err := os.Executable()
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			var wg sync.WaitGroup
+			defer func() {
+				cancel()
+				wg.Wait()
+			}()
+			const workers = 4
+			type childResult struct {
+				output []byte
+				err    error
+			}
+			results := make(chan childResult, workers)
+			for i := 1; i <= workers; i++ {
+				token := fmt.Sprintf("%032x", i)
+				wg.Add(1)
+				go func(token string) {
+					defer wg.Done()
+					cmd := exec.CommandContext(ctx, executable, "-test.run=^TestRealSQLiteCompetitionChild$", "-test.v")
+					cmd.Env = append(os.Environ(), "WARDPANEL_FIXTURE_RACE_MODE="+mode,
+						"WARDPANEL_FIXTURE_RACE_TOKEN="+token, "WARDPANEL_FIXTURE_DB="+path)
+					output, err := cmd.CombinedOutput()
+					results <- childResult{output: output, err: err}
+				}(token)
+			}
+			for i := 1; i <= workers; i++ {
+				if err := waitFixtureFile(ctx, path+".ready-"+fmt.Sprintf("%032x", i)); err != nil {
+					t.Fatalf("child readiness: %v", err)
+				}
+			}
+			if err := os.WriteFile(path+".start", []byte("start"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			wg.Wait()
+			close(results)
+			counts := map[Outcome]int{}
+			for result := range results {
+				if result.err != nil {
+					t.Fatalf("child failed: %v %s", result.err, result.output)
+				}
+				matches := 0
+				for _, line := range strings.Split(string(result.output), "\n") {
+					for _, outcome := range []Outcome{New, Existing, Denied} {
+						if line == "SQLITE_COMPETE_OUTCOME "+string(outcome) {
+							counts[outcome]++
+							matches++
+						}
+					}
+				}
+				if matches != 1 {
+					t.Fatalf("missing or ambiguous child outcome: %s", result.output)
+				}
+			}
+			if counts[New] != 1 {
+				t.Fatal(counts)
+			}
+			db = openRealDB(t, path)
+			if mode == "same" {
+				if counts[Existing] != workers-1 || counts[Denied] != 0 {
+					t.Fatal(counts)
+				}
+				assertRealCounts(t, db, [4]int{1, workers, 1, 1})
+			} else {
+				if counts[Denied] != workers-1 || counts[Existing] != 0 {
+					t.Fatal(counts)
+				}
+				assertRealCounts(t, db, [4]int{1, 1, 1, 1})
+			}
+			t.Log("SQLITE_CROSS_PROCESS_PASS", mode, counts)
 		})
 	}
 }
