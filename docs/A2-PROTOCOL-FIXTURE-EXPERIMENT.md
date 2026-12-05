@@ -10,3 +10,8 @@
  aa52f3e7408481ec589a812f88f1513b6b30c39e / 47480315109，Go 145549425586、Web 145549425435、Security 145549425726 success；Linux 145549427038 和 independent-build 145549697449 skipped。真实 Go 日志 TestCanonicalFixture 16 个负向子测试全过，FuzzFixtureCanonical 三个 seed 全过；原 HTTP health fuzz 635061 executions / 15s，不是授权协议 fuzz 次数。
 ## A2.2 待 CI
 新增 signature_test.go：仅测试代码，临时 Ed25519 密钥、固定域分隔、受众/主体/动作/资源/代次/策略/请求 ID/SHA256/nonce 绑定；固定测试时间、最多 60s 有效期、无时钟偏差宽容。16 项字段变化（分别对正确重新签名和旧签名验证），以及篡改签名、错误公钥、不同请求三个子测试。测试中可信参数是合成输入，未实现独立身份源、撤销或密钥轮换、凭证原始字节解析、持久防重放、审批或任何执行器；可重复验签不等于可重复执行。所有结果待 CI。原审查 PR 不变，不授权实际系统操作。
+
+## A2.2 验收
+c13656ce4e55ccad2571ea8d189ac769b1dbd2cc / 47481387092：Go 145552930366、Web 145552930398、Security 145552930124 success，Linux 145552930968 和 independent-build 145553161696 skipped。Go 日志：TestFixtureGrantBinding 19 个负向子测试、TestCanonicalFixture 16 个负向子测试及 FuzzFixtureCanonical 3 个 seed 均通过。
+## A2.3 并发防重放模型（待 CI）
+新增 test-only replay_test.go，以单进程 mutex 原子关联 nonce 与请求 reservation；所有调用先执行完整签名/上下文验证。相同已接受请求只返回 existing，不授权重复操作；不同请求复用 nonce、相同请求 ID 的不同资源或主体拒绝；新的合法重试 nonce 同样消费。六组顺序子测试和三组各 64 goroutine 的并发测试，检查单一 new、其余 existing 或 denied 以及账本计数。仅内存模型，无真实动作、无终态结果持久化、无跨进程或重启防重放，不证明系统级恰好一次执行。受信上下文仍为合成输入。无依赖变化，不改 A1 PR 或 main；本批 CI 结果待验收。
