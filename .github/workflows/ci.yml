@@ -34,7 +34,12 @@ jobs:
       - name: Format and vet
         run: |
           set -euo pipefail
-          test -z "$(gofmt -l cmd internal)"
+          unformatted="$(gofmt -l cmd internal)"
+          if test -n "$unformatted"; then
+            printf '%s\n' "$unformatted"
+            gofmt -d cmd internal
+            exit 1
+          fi
           go vet ./...
       - name: Unit and race tests
         run: go test -race -count=1 -v ./...
@@ -61,9 +66,6 @@ jobs:
           trap - EXIT
 
   web-foundation:
-    permissions:
-      contents: read
-      actions: read
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     defaults:
@@ -82,31 +84,12 @@ jobs:
         with:
           go-version: '1.27.4'
           cache: false
-      - name: Restore verified dependency lockfile
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Verify committed dependency lockfile
         run: |
           set -euo pipefail
           test "$(node -v)" = v22.23.5
           test "$(id -u)" -ne 0
-          if test ! -f package-lock.json; then
-            gh api /repos/trade3403/panel/actions/artifacts/15904645880/zip > "$RUNNER_TEMP/wardpanel-lock-evidence.zip"
-            echo "f554d8656b2412eb4448af428be71af9d553fe15fef6dc5880eb7a77535c3555  $RUNNER_TEMP/wardpanel-lock-evidence.zip" | sha256sum -c -
-            unzip -p "$RUNNER_TEMP/wardpanel-lock-evidence.zip" package-lock.json > package-lock.json
-          fi
           echo "51f00beb459f17b32519a009bb7790686a2548aa3ef1f67a6e2e0f2e0998e8c2  package-lock.json" | sha256sum -c -
-      - name: Export verified public lockfile for repository import
-        if: github.event_name == 'push' && github.repository == 'trade3403/panel' && github.ref == 'refs/heads/feat/a1-secure-foundation'
-        run: |
-          python3 - <<'PY'
-          import base64, hashlib, pathlib
-          data = pathlib.Path("package-lock.json").read_bytes()
-          assert hashlib.sha256(data).hexdigest() == "51f00beb459f17b32519a009bb7790686a2548aa3ef1f67a6e2e0f2e0998e8c2"
-          encoded = base64.b64encode(data).decode("ascii")
-          chunks = [encoded[i:i+1000] for i in range(0,len(encoded),1000)]
-          for i, chunk in enumerate(chunks):
-              print(f"WARD_LOCK_CHUNK {i:03d}/{len(chunks):03d} {chunk}")
-          PY
       - name: Check dependency policy and install without scripts
         run: |
           set -euo pipefail

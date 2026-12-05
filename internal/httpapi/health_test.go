@@ -58,22 +58,38 @@ func TestDevelopmentBoundary(t *testing.T) {
 		mutate func(*http.Request)
 		want   int
 	}{
-		{"preview", func(r *http.Request) { r.Host = "127.0.0.1:4173"; r.Header.Set("Sec-Fetch-Site", "same-origin") }, 200},
-		{"dev", func(r *http.Request) { r.Host = "127.0.0.1:5173"; r.Header.Set("Origin", "http://"+r.Host) }, 200},
+		{"preview", func(r *http.Request) {
+			r.Host = "127.0.0.1:4173"
+			r.Header.Set("Sec-Fetch-Site", "same-origin")
+		}, 200},
+		{"dev", func(r *http.Request) {
+			r.Host = "127.0.0.1:5173"
+			r.Header.Set("Origin", "http://"+r.Host)
+		}, 200},
 		{"unknown host", func(r *http.Request) { r.Host = "external.example" }, 403},
 		{"empty host", func(r *http.Request) { r.Host = "" }, 403},
 		{"unknown port", func(r *http.Request) { r.Host = "127.0.0.1:80" }, 403},
-		{"forwarded spoof", func(r *http.Request) { r.Host = "external.example"; r.Header.Set("X-Forwarded-Host", "127.0.0.1:17800"); r.Header.Set("Forwarded", "host=127.0.0.1:17800") }, 403},
+		{"forwarded spoof", func(r *http.Request) {
+			r.Host = "external.example"
+			r.Header.Set("X-Forwarded-Host", "127.0.0.1:17800")
+			r.Header.Set("Forwarded", "host=127.0.0.1:17800")
+		}, 403},
 		{"cross origin", func(r *http.Request) { r.Header.Set("Origin", "https://external.example") }, 403},
 		{"different port origin", func(r *http.Request) { r.Header.Set("Origin", "http://127.0.0.1:4173") }, 403},
 		{"null origin", func(r *http.Request) { r.Header.Set("Origin", "null") }, 403},
-		{"duplicate origin", func(r *http.Request) { r.Header.Add("Origin", "http://"+r.Host); r.Header.Add("Origin", "http://"+r.Host) }, 403},
+		{"duplicate origin", func(r *http.Request) {
+			r.Header.Add("Origin", "http://"+r.Host)
+			r.Header.Add("Origin", "http://"+r.Host)
+		}, 403},
 		{"cross site", func(r *http.Request) { r.Header.Set("Sec-Fetch-Site", "cross-site") }, 403},
 		{"same site", func(r *http.Request) { r.Header.Set("Sec-Fetch-Site", "same-site") }, 403},
 		{"body", func(r *http.Request) { r.ContentLength = 1 }, 400},
 		{"unknown body size", func(r *http.Request) { r.ContentLength = -1 }, 400},
 		{"chunked", func(r *http.Request) { r.TransferEncoding = []string{"chunked"} }, 400},
-		{"absolute target", func(r *http.Request) { r.URL.Scheme = "http"; r.URL.Host = r.Host }, 404},
+		{"absolute target", func(r *http.Request) {
+			r.URL.Scheme = "http"
+			r.URL.Host = r.Host
+		}, 404},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
