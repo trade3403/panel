@@ -25,3 +25,8 @@ c13656ce4e55ccad2571ea8d189ac769b1dbd2cc / 47481387092：Go 145552930366、Web 1
 ba2032295555fa6aa296731dca142c76e12034ad / 47483487575：Go 145559613421、Web 145559613725、Security 145559613174 success；Linux 145559614415、independent-build 145559891692 skipped。TestSnapshotRecovery、TestSnapshotWriteFailure、TestSnapshotCorruption（6/6 子测试）、并发防重放回归均通过。
 ## A2.5 故障恢复与回滚实验（待 CI）
 将已有快照写入提取为固定测试目录的原子写 helper，增加 rename 后、目录 sync 前的故障注入：实例不确认结果、不继续写，显式重开观察已可见记录并返回 existing。该注入不模拟断电或证明 rename 已耐久。新增 recovery_test.go，仅 _test.go，独立合成 marker 的 old/new 与 journal，PREPARED/APPLYING/VERIFYING/COMMITTED/ROLLING_BACK/ROLLED_BACK/NEEDS_INTERVENTION；5 个前向中断窗口、7 个回滚与未知状态场景、损坏 journal 保留及不确定账本测试。恢复实际读取 marker 与 journal，明确已执行则只提交状态、未执行则终止、已持久化回滚意图才可恢复旧 marker；异常与未知进入 NEEDS_INTERVENTION 并保持，不自动重放前向动作。重复恢复检查终态持久化和无重复回滚。单一合成 marker 无并发系统写者，账本与 marker journal 尚未合并、无实际进程终止/断电、无 SQLite、无真实外部动作或多资源事务保证；后续须单独验收。无运行时新增功能、不修改 A1 PR 或 main，独立审核未完成。
+
+## A2.5 验收
+fdcae869e292b84ebb5e9ba7fa2619fe25eba47f / 47484526628：Go 145562980176、Web 145562980132、Security 145562979907 success；Linux 145562981296、independent-build 145563353092 skipped。Go 日志 TestSnapshotUncertainCommit、TestMarkerInterruptionRecovery（5/5）、TestMarkerRollbackAndUnknown（7/7）、TestMarkerDamagedJournal 全过。
+## A2.6 审计模型（待 CI）
+新增 audit_test.go：仅测试代码与临时目录；固定结构化身份/请求/资源/动作/决定/原因字段及枚举、序号和域分隔 SHA256 前向链、规范化编码、独立传入期望链头校验、单写者原子文件快照。测试验证非法字段拒绝、重开、合成敏感文本和原始 marker 不落盘、记录修改/乱序/截断/未知字段/缺失拒绝、写失败后模拟动作不执行及实例阻断、16 协程并发追加。链头由测试独立传入，没有实现可信外部锚点、签名、长期存储、抗恶意重写或生产审计；上限64条，仅合成模型。审计意图门控只覆盖模拟计数，未与真实动作/事务/授权账本原子耦合；正式审计和 SQLite、独立审核均未放行。A1 固定审查提交与 main 不变。结果待 CI。
