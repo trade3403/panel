@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -192,4 +193,130 @@ func TestRealSQLiteWrongSchemaFailsClosed(t *testing.T) {
 		t.Fatalf("wrong schema accepted: %+v %v", r, err)
 	}
 	assertRealCounts(t, db, [4]int{})
+}
+
+const abruptExitCode = 73
+
+// Run only in a child test process. os.Exit deliberately bypasses all Go
+// defers and DB.Close; the parent must recover from SQLite's durable state.
+func TestRealSQLiteAbruptChild(t *testing.T) {
+	mode := os.Getenv("WARDPANEL_FIXTURE_EXIT_MODE")
+	if mode == "" {
+		t.Skip("subprocess helper")
+	}
+	path := os.Getenv("WARDPANEL_FIXTURE_DB")
+	if path == "" {
+		t.Fatal("missing fixture database")
+	}
+	db := openRealDB(t, path)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	c := sampleClaims()
+	switch mode {
+	case "before-commit":
+		conn, err := db.Conn(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := checkConnection(ctx, conn); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := conn.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
+			t.Fatal(err)
+		}
+		r, err := reserve(ctx, conn, c)
+		if err != nil || r != (Result{Outcome: New, State: "AUTHORIZED"}) {
+			t.Fatalf("precommit reservation failed: %+v %v", r, err)
+		}
+		// Prove the child has performed every pending write on the SAME
+		// transaction connection before terminating without commit.
+		for _, query := range []string{
+			"SELECT count(*) FROM operations",
+			"SELECT count(*) FROM nonce_ledger",
+			"SELECT count(*) FROM resource_locks",
+			"SELECT count(*) FROM audit_outbox",
+		} {
+			var count int
+			if err := conn.QueryRowContext(ctx, query).Scan(&count); err != nil || count != 1 {
+				t.Fatalf("pending write absent: %s %d %v", query, count, err)
+			}
+		}
+	case "after-commit":
+		r, err := NewStore(db).ReserveVerified(ctx, c)
+		if err != nil || r != (Result{Outcome: New, State: "AUTHORIZED"}) {
+			t.Fatalf("committed reservation failed: %+v %v", r, err)
+		}
+	default:
+		t.Fatal("unexpected helper mode")
+	}
+	fmt.Println("SQLITE_ABRUPT_BOUNDARY", mode)
+	os.Exit(abruptExitCode)
+}
+
+func TestRealSQLiteAbruptRecovery(t *testing.T) {
+	for _, tc := range []struct {
+		mode   string
+		before [4]int
+		retry  Outcome
+	}{
+		{"before-commit", [4]int{}, New},
+		{"after-commit", [4]int{1, 1, 1, 1}, Existing},
+	} {
+		t.Run(tc.mode, func(t *testing.T) {
+			db, path := initRealDB(t)
+			// Do not retain a parent connection during child exit.
+			if err := db.Close(); err != nil {
+				t.Fatal(err)
+			}
+			executable, err := os.Executable()
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			cmd := exec.CommandContext(ctx, executable, "-test.run=^TestRealSQLiteAbruptChild$", "-test.v")
+			cmd.Env = append(os.Environ(), "WARDPANEL_FIXTURE_EXIT_MODE="+tc.mode, "WARDPANEL_FIXTURE_DB="+path)
+			output, err := cmd.CombinedOutput()
+			exit, ok := err.(*exec.ExitError)
+			if ctx.Err() != nil || !ok || exit.ExitCode() != abruptExitCode ||
+				!strings.Contains(string(output), "SQLITE_ABRUPT_BOUNDARY "+tc.mode) {
+				t.Fatalf("child did not exit at intended boundary: %v %s", err, output)
+			}
+			t.Logf("SQLITE_ABRUPT_EXIT %s code=%d", tc.mode, exit.ExitCode())
+			db = openRealDB(t, path)
+			assertRealCounts(t, db, tc.before)
+			var integrity string
+			if err := db.QueryRow("PRAGMA integrity_check").Scan(&integrity); err != nil || integrity != "ok" {
+				t.Fatalf("integrity check: %q %v", integrity, err)
+			}
+			rows, err := db.Query("PRAGMA foreign_key_check")
+			if err != nil {
+				t.Fatal(err)
+			}
+			violations := rows.Next()
+			rowErr := rows.Err()
+			if err := rows.Close(); err != nil || violations || rowErr != nil {
+				t.Fatalf("foreign key check: %t %v %v", violations, rowErr, err)
+			}
+			c := sampleClaims()
+			store := NewStore(db)
+			r, err := store.ReserveVerified(ctx, c)
+			if err != nil || r != (Result{Outcome: tc.retry, State: "AUTHORIZED"}) {
+				t.Fatalf("recovery retry: %+v %v", r, err)
+			}
+			assertRealCounts(t, db, [4]int{1, 1, 1, 1})
+			r, err = store.ReserveVerified(ctx, c)
+			if err != nil || r != (Result{Outcome: Existing, State: "AUTHORIZED"}) {
+				t.Fatalf("second retry: %+v %v", r, err)
+			}
+			c.RequestID = strings.Repeat("2", 32)
+			c.Nonce = strings.Repeat("3", 32)
+			r, err = store.ReserveVerified(ctx, c)
+			if err != nil || r.Outcome != Denied || r.State != "" {
+				t.Fatalf("recovered resource lock bypassed: %+v %v", r, err)
+			}
+			assertRealCounts(t, db, [4]int{1, 1, 1, 1})
+			t.Log("SQLITE_ABRUPT_RECOVERY_PASS", tc.mode)
+		})
+	}
 }
