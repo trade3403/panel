@@ -38,6 +38,253 @@ jobs:
           go vet ./...
       - name: Unit and race tests
         run: go test -race -count=1 -v ./...
+      - name: Route boundary fuzz test
+        run: go test ./internal/httpapi -run '^ -trimpath -o "$RUNNER_TEMP/wardpanel-api" ./cmd/panel-api
+      - name: Loopback smoke test
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/wardpanel-api" &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true' EXIT
+          curl --noproxy '*' --fail --silent --show-error --retry 10 --retry-connrefused --retry-delay 1 --max-time 3 http://127.0.0.1:17800/healthz | grep -Fx '{"status":"ok"}'
+          test "$(curl --noproxy '*' -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:17800/healthz)" = 405
+          test "$(curl --noproxy '*' -s -o /dev/null -w '%{http_code}' http://127.0.0.1:17800/api/v1/sites)" = 404
+          test "$(curl --noproxy '*' -s -o /dev/null -w '%{http_code}' -H 'Host: external.example' http://127.0.0.1:17800/healthz)" = 403
+          test "$(curl --noproxy '*' -s -o /dev/null -w '%{http_code}' -H 'Origin: https://external.example' http://127.0.0.1:17800/healthz)" = 403
+          test "$(curl --noproxy '*' -s -o /dev/null -w '%{http_code}' -H 'Sec-Fetch-Site: cross-site' http://127.0.0.1:17800/healthz)" = 403
+          test "$(curl --noproxy '*' -s -o /dev/null -w '%{http_code}' 'http://127.0.0.1:17800/healthz?unexpected=1')" = 400
+          test "$(curl --noproxy '*' -s -o /dev/null -w '%{http_code}' -X GET --data 'unexpected' http://127.0.0.1:17800/healthz)" = 400
+          kill -TERM "$pid"
+          wait "$pid"
+          trap - EXIT
+
+  web-foundation:
+    permissions:
+      contents: read
+      actions: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: web
+    env:
+      GOTOOLCHAIN: local
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22.23.5'
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version: '1.27.4'
+          cache: false
+      - name: Restore verified dependency lockfile
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(node -v)" = v22.23.5
+          test "$(id -u)" -ne 0
+          if test ! -f package-lock.json; then
+            gh api /repos/trade3403/panel/actions/artifacts/15904645880/zip > "$RUNNER_TEMP/wardpanel-lock-evidence.zip"
+            echo "f554d8656b2412eb4448af428be71af9d553fe15fef6dc5880eb7a77535c3555  $RUNNER_TEMP/wardpanel-lock-evidence.zip" | sha256sum -c -
+            unzip -p "$RUNNER_TEMP/wardpanel-lock-evidence.zip" package-lock.json > package-lock.json
+          fi
+          echo "51f00beb459f17b32519a009bb7790686a2548aa3ef1f67a6e2e0f2e0998e8c2  package-lock.json" | sha256sum -c -
+      - name: Export verified public lockfile for repository import
+        if: github.event_name == 'push' && github.repository == 'trade3403/panel' && github.ref == 'refs/heads/feat/a1-secure-foundation'
+        run: |
+          python3 - <<'PY'
+          import base64, hashlib, pathlib
+          data = pathlib.Path("package-lock.json").read_bytes()
+          assert hashlib.sha256(data).hexdigest() == "51f00beb459f17b32519a009bb7790686a2548aa3ef1f67a6e2e0f2e0998e8c2"
+          encoded = base64.b64encode(data).decode("ascii")
+          chunks = [encoded[i:i+1000] for i in range(0,len(encoded),1000)]
+          for i, chunk in enumerate(chunks):
+              print(f"WARD_LOCK_CHUNK {i:03d}/{len(chunks):03d} {chunk}")
+          PY
+      - name: Check dependency policy and install without scripts
+        run: |
+          set -euo pipefail
+          node scripts/check-lock.mjs
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm sbom --sbom-format=spdx > sbom.spdx.json
+      - name: Audit npm dependencies
+        run: npm audit --audit-level=high --json > npm-audit.json
+      - name: Save candidate dependency evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: web-dependency-evidence
+          path: |
+            web/package-lock.json
+            web/sbom.spdx.json
+            web/npm-audit.json
+          if-no-files-found: warn
+      - name: Frontend type check and tests
+        run: |
+          npm run typecheck
+          npm test
+      - name: Build frontend
+        run: npm run build
+      - name: Real Go and frontend HTTP integration
+        run: |
+          set -euo pipefail
+          (cd .. && go build -trimpath -o "$RUNNER_TEMP/wardpanel-api" ./cmd/panel-api)
+          "$RUNNER_TEMP/wardpanel-api" &
+          api=$!
+          node node_modules/vite/bin/vite.js preview &
+          ui=$!
+          trap 'kill "$api" "$ui" 2>/dev/null || true; wait "$api" "$ui" 2>/dev/null || true' EXIT
+          curl --noproxy '*' -fsS --retry 10 --retry-connrefused --retry-delay 1 --max-time 3 http://127.0.0.1:4173/ | grep -F '<title>WardPanel</title>'
+          curl --noproxy '*' -fsS --retry 10 --retry-connrefused --retry-delay 1 --max-time 3 http://127.0.0.1:4173/healthz | grep -Fx '{"status":"ok"}'
+          test "$(curl --noproxy '*' -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:4173/healthz)" = 405
+      - name: Real Chromium browser acceptance
+        run: |
+          set -euo pipefail
+          command -v google-chrome
+          google-chrome --version
+          (cd .. && go build -trimpath -o "$RUNNER_TEMP/wardpanel-api" ./cmd/panel-api)
+          "$RUNNER_TEMP/wardpanel-api" &
+          api=$!
+          node node_modules/vite/bin/vite.js preview &
+          ui=$!
+          trap 'kill "$api" "$ui" 2>/dev/null || true; wait "$api" "$ui" 2>/dev/null || true' EXIT
+          curl --noproxy '*' -fsS --retry 10 --retry-connrefused --retry-delay 1 --max-time 3 http://127.0.0.1:4173/healthz
+          node tests/browser.mjs
+          kill -TERM "$api"
+          wait "$api"
+          node tests/browser.mjs --offline
+      - name: Save browser evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: browser-acceptance
+          path: web/browser-evidence/
+          if-no-files-found: warn
+ -fuzz '^FuzzHealthBoundary -trimpath -o "$RUNNER_TEMP/wardpanel-api" ./cmd/panel-api
+      - name: Loopback smoke test
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/wardpanel-api" &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true' EXIT
+          curl --noproxy '*' --fail --silent --show-error --retry 10 --retry-connrefused --retry-delay 1 --max-time 3 http://127.0.0.1:17800/healthz | grep -Fx '{"status":"ok"}'
+          test "$(curl --noproxy '*' -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:17800/healthz)" = 405
+          test "$(curl --noproxy '*' -s -o /dev/null -w '%{http_code}' http://127.0.0.1:17800/api/v1/sites)" = 404
+          kill -TERM "$pid"
+          wait "$pid"
+          trap - EXIT
+
+  web-foundation:
+    permissions:
+      contents: read
+      actions: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: web
+    env:
+      GOTOOLCHAIN: local
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22.23.5'
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version: '1.27.4'
+          cache: false
+      - name: Restore verified dependency lockfile
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(node -v)" = v22.23.5
+          test "$(id -u)" -ne 0
+          if test ! -f package-lock.json; then
+            gh api /repos/trade3403/panel/actions/artifacts/15904645880/zip > "$RUNNER_TEMP/wardpanel-lock-evidence.zip"
+            echo "f554d8656b2412eb4448af428be71af9d553fe15fef6dc5880eb7a77535c3555  $RUNNER_TEMP/wardpanel-lock-evidence.zip" | sha256sum -c -
+            unzip -p "$RUNNER_TEMP/wardpanel-lock-evidence.zip" package-lock.json > package-lock.json
+          fi
+          echo "51f00beb459f17b32519a009bb7790686a2548aa3ef1f67a6e2e0f2e0998e8c2  package-lock.json" | sha256sum -c -
+      - name: Export verified public lockfile for repository import
+        if: github.event_name == 'push' && github.repository == 'trade3403/panel' && github.ref == 'refs/heads/feat/a1-secure-foundation'
+        run: |
+          python3 - <<'PY'
+          import base64, hashlib, pathlib
+          data = pathlib.Path("package-lock.json").read_bytes()
+          assert hashlib.sha256(data).hexdigest() == "51f00beb459f17b32519a009bb7790686a2548aa3ef1f67a6e2e0f2e0998e8c2"
+          encoded = base64.b64encode(data).decode("ascii")
+          chunks = [encoded[i:i+1000] for i in range(0,len(encoded),1000)]
+          for i, chunk in enumerate(chunks):
+              print(f"WARD_LOCK_CHUNK {i:03d}/{len(chunks):03d} {chunk}")
+          PY
+      - name: Check dependency policy and install without scripts
+        run: |
+          set -euo pipefail
+          node scripts/check-lock.mjs
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm sbom --sbom-format=spdx > sbom.spdx.json
+      - name: Audit npm dependencies
+        run: npm audit --audit-level=high --json > npm-audit.json
+      - name: Save candidate dependency evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: web-dependency-evidence
+          path: |
+            web/package-lock.json
+            web/sbom.spdx.json
+            web/npm-audit.json
+          if-no-files-found: warn
+      - name: Frontend type check and tests
+        run: |
+          npm run typecheck
+          npm test
+      - name: Build frontend
+        run: npm run build
+      - name: Real Go and frontend HTTP integration
+        run: |
+          set -euo pipefail
+          (cd .. && go build -trimpath -o "$RUNNER_TEMP/wardpanel-api" ./cmd/panel-api)
+          "$RUNNER_TEMP/wardpanel-api" &
+          api=$!
+          node node_modules/vite/bin/vite.js preview &
+          ui=$!
+          trap 'kill "$api" "$ui" 2>/dev/null || true; wait "$api" "$ui" 2>/dev/null || true' EXIT
+          curl --noproxy '*' -fsS --retry 10 --retry-connrefused --retry-delay 1 --max-time 3 http://127.0.0.1:4173/ | grep -F '<title>WardPanel</title>'
+          curl --noproxy '*' -fsS --retry 10 --retry-connrefused --retry-delay 1 --max-time 3 http://127.0.0.1:4173/healthz | grep -Fx '{"status":"ok"}'
+          test "$(curl --noproxy '*' -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:4173/healthz)" = 405
+      - name: Real Chromium browser acceptance
+        run: |
+          set -euo pipefail
+          command -v google-chrome
+          google-chrome --version
+          (cd .. && go build -trimpath -o "$RUNNER_TEMP/wardpanel-api" ./cmd/panel-api)
+          "$RUNNER_TEMP/wardpanel-api" &
+          api=$!
+          node node_modules/vite/bin/vite.js preview &
+          ui=$!
+          trap 'kill "$api" "$ui" 2>/dev/null || true; wait "$api" "$ui" 2>/dev/null || true' EXIT
+          curl --noproxy '*' -fsS --retry 10 --retry-connrefused --retry-delay 1 --max-time 3 http://127.0.0.1:4173/healthz
+          node tests/browser.mjs
+          kill -TERM "$api"
+          wait "$api"
+          node tests/browser.mjs --offline
+      - name: Save browser evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: browser-acceptance
+          path: web/browser-evidence/
+          if-no-files-found: warn
+ -fuzztime=15s -parallel=2
       - name: Build
         run: go build -trimpath -o "$RUNNER_TEMP/wardpanel-api" ./cmd/panel-api
       - name: Loopback smoke test
@@ -88,6 +335,18 @@ jobs:
             unzip -p "$RUNNER_TEMP/wardpanel-lock-evidence.zip" package-lock.json > package-lock.json
           fi
           echo "51f00beb459f17b32519a009bb7790686a2548aa3ef1f67a6e2e0f2e0998e8c2  package-lock.json" | sha256sum -c -
+      - name: Export verified public lockfile for repository import
+        if: github.event_name == 'push' && github.repository == 'trade3403/panel' && github.ref == 'refs/heads/feat/a1-secure-foundation'
+        run: |
+          python3 - <<'PY'
+          import base64, hashlib, pathlib
+          data = pathlib.Path("package-lock.json").read_bytes()
+          assert hashlib.sha256(data).hexdigest() == "51f00beb459f17b32519a009bb7790686a2548aa3ef1f67a6e2e0f2e0998e8c2"
+          encoded = base64.b64encode(data).decode("ascii")
+          chunks = [encoded[i:i+1000] for i in range(0,len(encoded),1000)]
+          for i, chunk in enumerate(chunks):
+              print(f"WARD_LOCK_CHUNK {i:03d}/{len(chunks):03d} {chunk}")
+          PY
       - name: Check dependency policy and install without scripts
         run: |
           set -euo pipefail
