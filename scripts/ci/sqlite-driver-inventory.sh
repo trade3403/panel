@@ -7,7 +7,23 @@ evidence="$1"
 mkdir -p "$evidence"
 evidence="$(cd "$evidence" && pwd)"
 work="$(mktemp -d)"
-trap 'rm -rf "$work"' EXIT
+cleanup() {
+    local status=$?
+    trap - EXIT
+    # Go module directories are intentionally read-only. Use Go's cache
+    # cleanup rather than broad permission changes or root privileges.
+    if ! GOMODCACHE="$work/modcache" GOWORK=off GOTOOLCHAIN=local go clean -modcache; then
+        printf '%s\n' 'Isolated module cache cleanup failed' >&2
+        exit 1
+    fi
+    if ! rm -rf -- "$work"; then
+        printf '%s\n' 'Isolated workspace cleanup failed' >&2
+        exit 1
+    fi
+    printf '%s\n' 'SQLITE_DRIVER_WORKSPACE_CLEANED'
+    exit "$status"
+}
+trap cleanup EXIT
 export GOWORK=off GOTOOLCHAIN=local GOFLAGS=
 export GOPROXY=https://proxy.golang.org GOSUMDB=sum.golang.org
 export GOPRIVATE= GONOPROXY= GONOSUMDB= GOINSECURE= GOVCS='*:off'
