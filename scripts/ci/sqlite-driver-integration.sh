@@ -24,7 +24,7 @@ export CGO_ENABLED=0
 mkdir -p "$work/probe/internal"
 cp -R "$root/internal/authprotocol" "$root/internal/authstore" "$work/probe/internal/"
 cp "$root/scripts/ci/fixtures/sqlite-real-test.go.txt" "$work/probe/internal/authstore/real_driver_test.go"
-cp "$root/scripts/ci/fixtures/sqlite-candidate.sum" "$work/probe/go.sum"
+cp "$root/scripts/ci/fixtures/sqlite-expanded.sum" "$work/probe/go.sum"
 cd "$work/probe"
 go mod init github.com/trade3403/panel
 # Materialize every audited module as an explicit requirement in this
@@ -52,13 +52,14 @@ subprocess.run(["go", "mod", "edit"] +
 PY
 cp go.mod "$evidence/go.mod"
 go mod download -json all > "$evidence/download.json"
-cmp go.sum "$root/scripts/ci/fixtures/sqlite-candidate.sum"
+cp go.sum "$evidence/go.sum.downloaded"
+python3 "$root/scripts/ci/sqlite-expanded-lock.py" "$root/scripts/ci/fixtures/sqlite-expanded.sum" "$evidence/download.json" go.sum
 go mod verify
 # Reject any source or checksum resolution beyond the downloaded inventory.
 export GOPROXY=off
 go list -mod=readonly -m -json all > "$evidence/modules.json"
 go list -mod=readonly -m -f '{{if not .Main}}{{.Path}} {{.Version}}{{end}}' all > "$evidence/selected-modules.txt"
-python3 - "$root/scripts/ci/fixtures/sqlite-candidate.sum" "$evidence/selected-modules.txt" <<'PY'
+python3 - "$root/scripts/ci/fixtures/sqlite-expanded.sum" "$evidence/selected-modules.txt" <<'PY'
 import pathlib
 import sys
 
@@ -69,9 +70,25 @@ if actual != expected:
     raise SystemExit("selected module graph differs from reviewed inventory")
 PY
 printf '%s\n' 'SQLITE_LOCKED_GRAPH_PASS'
+python3 "$root/scripts/ci/sqlite-driver-inventory.py" "$evidence" "$GOMODCACHE"
 go list -mod=readonly -deps -test -f '{{if .Module}}{{.Module.Path}}@{{.Module.Version}}{{end}}' ./internal/authstore | sort -u > "$evidence/linked-test-modules.txt"
+# Only original reviewed modules may contribute packages to this run.
+# Additional graph-only modules are inventoried, not implicitly approved.
+python3 - "$root/scripts/ci/fixtures/sqlite-candidate.sum" "$evidence/linked-test-modules.txt" <<'PY'
+import pathlib
+import sys
+allowed = {line.split()[0] + "@" + line.split()[1]
+           for line in pathlib.Path(sys.argv[1]).read_text().splitlines()
+           if not line.split()[1].endswith("/go.mod")}
+actual = {line.strip() for line in pathlib.Path(sys.argv[2]).read_text().splitlines()
+          if line.strip() and line.strip() != "github.com/trade3403/panel@"}
+extra = sorted(actual - allowed)
+print("SQLITE_ACTUAL_TEST_MODULES", sorted(actual))
+if extra:
+    raise SystemExit("additional linked modules require review: " + ", ".join(extra))
+PY
 cp go.mod go.sum "$evidence/"
 go test -mod=readonly -count=1 -timeout=3m -v ./internal/authstore | tee "$evidence/integration.log"
 cmp go.mod "$evidence/go.mod"
-cmp go.sum "$root/scripts/ci/fixtures/sqlite-candidate.sum"
+python3 "$root/scripts/ci/sqlite-expanded-lock.py" "$root/scripts/ci/fixtures/sqlite-expanded.sum" "$evidence/download.json" go.sum
 printf '%s\n' 'SQLITE_GO_INTEGRATION_PASS'
