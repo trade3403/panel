@@ -45,6 +45,11 @@ jobs:
         run: go test -race -count=1 -v ./...
       - name: Route boundary fuzz test
         run: go test ./internal/httpapi -run '^$' -fuzz '^FuzzHealthBoundary$' -fuzztime=15s -parallel=2
+      - name: Candidate raw protocol fuzz tests
+        run: |
+          set -euo pipefail
+          go test ./internal/authprotocol -run '^$' -fuzz '^FuzzRawEnvelope$' -fuzztime=15s -parallel=2
+          go test ./internal/authprotocol -run '^$' -fuzz '^FuzzRawRequest$' -fuzztime=15s -parallel=2
       - name: Build
         run: go build -trimpath -o "$RUNNER_TEMP/wardpanel-api" ./cmd/panel-api
       - name: Loopback smoke test
