@@ -13,6 +13,29 @@ const upstreamPaths = {
   '@ant-design/icons-svg': ['packages/icons-svg/LICENSE','LICENSE','LICENSE.txt'],
   'is-mobile': ['LICENSE','LICENSE.txt','README.md'],
 };
+const pins = {
+  "@ant-design/icons-svg": {
+    "version": "4.6.0",
+    "gitHead": "7f2516ac91226d2b41f93b35cb5197c8d94f7189",
+    "source": "https://raw.githubusercontent.com/ant-design/ant-design-icons/7f2516ac91226d2b41f93b35cb5197c8d94f7189/LICENSE",
+    "sha256": "5d367fb0a07340571542eb4ee8eb1add62d37b71bad6786a57c2e9a86bf76c70"
+  },
+  "is-mobile": {
+    "version": "5.0.0",
+    "gitHead": "2708dd8f07d91f354a46b8dff3053abb6b840067",
+    "source": "https://raw.githubusercontent.com/juliangruber/is-mobile/2708dd8f07d91f354a46b8dff3053abb6b840067/README.md",
+    "sha256": "66aa9feab8bb39aceebd69f2a357015d57ceab486d3c7a19ff8d3d4110a6d101"
+  }
+};
+export function validatePinnedSource(pkg, manifest, candidates) {
+  const pin=pins[pkg.name];
+  assert.ok(pin,'Unreviewed missing license source '+pkg.name);
+  assert.equal(pkg.version,pin.version,'Pinned license version changed');
+  assert.equal(manifest.gitHead,pin.gitHead,'Pinned publisher commit changed');
+  assert.equal(candidates.length,1,'Expected exactly one pinned license candidate');
+  assert.equal(candidates[0].source,pin.source,'Pinned license source changed');
+  assert.equal(candidates[0].sha256,pin.sha256,'Pinned license content changed');
+}
 export function validateManifest(manifest, pkg, lock) {
   assert.equal(manifest.name,pkg.name);
   assert.equal(manifest.version,pkg.version);
@@ -108,12 +131,16 @@ async function main(){
         break;
       }
     }
-    if(item.candidates.length)supplemental[mod.path]=item.candidates;
+    validatePinnedSource(pkg,manifest,item.candidates);
+    supplemental[mod.path]=item.candidates;
     provenance.push({...item,candidates:item.candidates.map(({source,sha256})=>({source,sha256}))});
   }
   const result=collectCandidates(bundle,inventory,digest=>fs.readFileSync(path.join(out,'texts',digest+'.txt')),supplemental);
   fs.writeFileSync(path.join(out,'published-provenance.json'),JSON.stringify(provenance,null,2));
   fs.writeFileSync(path.join(out,'notice-index.json'),JSON.stringify({manualReviewRequired:true,unresolved:result.unresolved,unresolvedModuleIds:bundle.unresolvedModuleIds,packages:result.notices.map(p=>({...p,texts:p.texts.map(({source,sha256})=>({source,sha256}))}))},null,2));
+  assert.deepEqual(bundle.unresolvedModuleIds,[],'Unmapped bundle module');
+  assert.deepEqual(result.unresolved,[],'Missing candidate license text');
+  assert.equal(provenance.length,Object.keys(pins).length,'Pinned missing-license inventory changed');
   const header='CANDIDATE THIRD-PARTY NOTICES — NOT APPROVED FOR RELEASE\nScope: current mapped JS bundle; manual review and complete distribution inventory required.\n';
   const body=result.notices.map(p=>'\n--- '+p.name+' '+p.version+' ('+p.declaredLicense+') ---\n'+(p.texts.length?p.texts.map(t=>'\nSource: '+t.source+'\nSHA256: '+t.sha256+'\n'+t.text).join('\n'):'UNRESOLVED: no verified text')).join('\n');
   fs.writeFileSync(path.join(out,'CANDIDATE-THIRD-PARTY-NOTICES.txt'),header+body);

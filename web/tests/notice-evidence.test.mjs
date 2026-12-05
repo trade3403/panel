@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
-import {validateManifest,upstreamURL,licenseSection,collectCandidates} from '../scripts/notice-evidence.mjs';
+import {validateManifest,upstreamURL,licenseSection,collectCandidates,validatePinnedSource} from '../scripts/notice-evidence.mjs';
 
 test('exact registry identity, version, license, tarball and integrity required',()=>{
   const pkg={name:'is-mobile',version:'5.0.0',license:'MIT'};
@@ -34,4 +34,16 @@ test('notice collection preserves gaps and validates installed text hashes',()=>
   assert.deepEqual(result.unresolved,['node_modules/b']);
   assert.equal(result.manualReviewRequired,true);
   assert.throws(()=>collectCandidates(bundle,inventory,()=>Buffer.from('changed'),{}));
+});
+
+test('pinned exact version, publisher commit and original notice hash cannot drift',()=>{
+  const pkg={name:'is-mobile',version:'5.0.0'};
+  const manifest={gitHead:'2708dd8f07d91f354a46b8dff3053abb6b840067'};
+  const candidate={source:'https://raw.githubusercontent.com/juliangruber/is-mobile/2708dd8f07d91f354a46b8dff3053abb6b840067/README.md',sha256:'66aa9feab8bb39aceebd69f2a357015d57ceab486d3c7a19ff8d3d4110a6d101'};
+  validatePinnedSource(pkg,manifest,[candidate]);
+  assert.throws(()=>validatePinnedSource({...pkg,version:'5.0.1'},manifest,[candidate]));
+  assert.throws(()=>validatePinnedSource(pkg,{gitHead:'a'.repeat(40)},[candidate]));
+  assert.throws(()=>validatePinnedSource(pkg,manifest,[]));
+  assert.throws(()=>validatePinnedSource(pkg,manifest,[{...candidate,sha256:'b'.repeat(64)}]));
+  assert.throws(()=>validatePinnedSource(pkg,manifest,[{...candidate,source:'https://example.org/LICENSE'}]));
 });

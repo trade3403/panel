@@ -17,3 +17,8 @@
 | open-policy-agent/opa 0a793606112067966e1a40cbb8d548cd7abba09f | README.md 860399b5b7ac265f89508796831990a45eb485c4 | 上下文敏感策略判定；独立授权服务与执行器分别验证主体、资源、动作和批准，不引入 OPA 运行时。 |
 | theupdateframework/specification e2bc7d83d0740aaae8dd7133dd4f237ce3d86b16 | tuf-spec.md 8b0a5710229bc0085b3df6047457aafb1458ec2a | 版本 1.0.37，安全更新框架；A6 需核对签名信任根、过期、回滚和密钥轮换的规范章节；本轮仅获取规范并核对范围、版本。 |
 未进行上述项目完整源码审计或引入依赖；安全公告、其他参考面板完整调用链、授权竞品实装仍为缺口。设计参考不构成安全证明。
+
+## 第十批：认证链抽样及安全公告映射
+AcePanel 固定 commit 6607f8d6f2c56a736eeeacdd93821f3f761c5dba：internal/middleware/middleware.go（cb79d7821856b938f8653d2f1a39afc832b2bf24，1–81）注册全局 middleware 并调用 mustLogin；internal/middleware/must_login.go（8aeeece1e4c6df876d6a9881af308e96f2f5cf11，1–83）区分 API 令牌和 cookie 会话，委托 ValidateReq/Authenticate 后注入用户标识。需继续核验存储层与资源授权；WardPanel 要求身份验证与资源授权分层、信任代理显式配置。
+ZensPanel 固定 commit eb802cc1d21e505b0b88ca174087cf34a6de75c5：internal/api/router.go（5ebd36f2ca13af2bee2862dbea818bcc108f0c58，1–140）、internal/auth/middleware.go（5373427cf1d0f904d3beb1b40522b2e44891f514，1–123）、internal/auth/jwt.go（8f39e7f60894c6ece52e7e6e35078e764996d4aa，1–66）。核对 JWT 验证、会话版本检查与角色/API key 权限接口。认证依赖异常情况下 WardPanel 的特权授权必须 fail-closed；不能仅凭 API 层角色上下文执行特权动作。未完成全部路由/数据层调用链，不对竞品漏洞做结论。
+公开公告阅读见 A0-ADVISORY-MATRIX.md，映射为自研项目验收要求，不运行利用、不检验第三方生产系统。仅抽样公告，非全部安全公告清单。
