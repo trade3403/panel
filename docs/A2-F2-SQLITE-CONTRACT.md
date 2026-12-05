@@ -24,3 +24,8 @@ faedfe63184f2a5535cfd153dd39016f4e3f6147 / 47493275096：Go 145590600880、Web 1
 
 ## 第三批首次 CI 与清理修复（待复测）
 a73c5a9cc9363d8a264c73a911e2747cca26f236 / 47494385745：Web 145594095652、Security 145594095934 success；Go 145594095924 在 Collect pinned SQLite driver source and notice inventory 步骤失败；Linux 145594096629、independent-build 145594410428 skipped。真实日志先输出 all modules verified 和 SQLITE_DRIVER_INVENTORY（15 selected、15 downloaded、34530 notice bytes、missing_root_notice=[]），随后 EXIT trap rm 无法删除默认只读模块缓存，Permission denied，导致步骤失败。库存日志不等于完整许可批准；本批只修复清理：对本次 mktemp 专用 GOMODCACHE 使用 go clean -modcache，再移除专用工作区，保留原退出状态，任何清理失败仍阻断；不使用 sudo、全局缓存清理、权限放宽或忽略失败。成功时记录 SQLITE_DRIVER_WORKSPACE_CLEANED。复测结果及制品内容待核对，无运行时依赖变更。
+
+## 第三批复测验收
+ d5c0f33e3f1490605cf2f02a592aad517c882438 / 47495240844：Go 145596755617、Web 145596755482、Security 145596755616 success；Linux 145596756436、independent-build 145597020608 skipped。实际 SQLITE_DRIVER_WORKSPACE_CLEANED，15 个模块校验通过，SQLite 合约 6/6；授权协议 fuzz 595645 + 860018。库存制品 15922461525 已实际下载，29556 bytes，SHA256 caaccb15af57a5b18d790364195670727c08412777129921a85556c70be1c323 与 GitHub 一致；逐个校验21份许可/专利文件的字节数和 SHA256，合计34530 bytes。根许可初筛：6 MIT、2 MIT-0、6 BSD-3-Clause、1 CC0-1.0；另有4份 PATENTS、wasm parser MIT、adiantum internal/xchacha 混合许可文本。初筛不是法律意见、完整代码来源审核或正式许可批准。尤其 wasm 生成物、SQLite 原始 C 与构建链、实际链接依赖和 unsafe 待进一步审查。
+## 第四批：隔离真实 Go SQLite 集成候选（待 CI）
+从上述实际制品固定15模块30条 go.sum 到 scripts/ci/fixtures/sqlite-candidate.sum。只在临时模块复制本项目 authprotocol/authstore 及测试，先从固定 proxy 下载并校验全部和锁文件一致，再禁用代理、整理临时依赖、验证所有剩余校验和属于已审查库存；记录实际测试依赖列表、临时 go.mod/go.sum、日志。CGO_ENABLED=0，不在正式仓库 go.mod 注册驱动。真实 Go 测试覆盖预约及数据库重开、重放/资源冲突、审计注入失败全部回滚、两组8协程竞争、错误 schema 拒绝；非特权临时数据库。该批只批准隔离候选测试，未批准运行时选型。驱动集成未做 race（CGO=0），未验收真实进程崩溃、提交确认丢失、状态转换/锁释放、候选依赖漏洞与实际生成物来源、最终许可归档。独立审查门禁及正式 A2 实施限制保持。

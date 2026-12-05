@@ -1,0 +1,195 @@
+package authstore
+
+import (
+	"context"
+	"database/sql"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	_ "github.com/ncruces/go-sqlite3/driver"
+)
+
+func openRealDB(t *testing.T, path string) *sql.DB {
+	t.Helper()
+	db, err := sql.Open("sqlite3", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db.SetMaxOpenConns(8)
+	t.Cleanup(func() {
+		if err := db.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	return db
+}
+
+func initRealDB(t *testing.T) (*sql.DB, string) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "fixture.db")
+	db := openRealDB(t, path)
+	if _, err := db.Exec("PRAGMA journal_mode=WAL"); err != nil {
+		t.Fatal(err)
+	}
+	schema, err := os.ReadFile("schema-v1.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(string(schema)); err != nil {
+		t.Fatal(err)
+	}
+	c := sampleClaims()
+	if _, err := db.Exec("INSERT INTO resources VALUES(?,?,1,1)", c.ResourceID, c.Subject); err != nil {
+		t.Fatal(err)
+	}
+	var version string
+	if err := db.QueryRow("SELECT sqlite_version()").Scan(&version); err != nil {
+		t.Fatal(err)
+	}
+	t.Log("SQLITE_GO_RUNTIME", version)
+	return db, path
+}
+
+func assertRealCounts(t *testing.T, db *sql.DB, want [4]int) {
+	t.Helper()
+	var got [4]int
+	for i, query := range []string{
+		"SELECT count(*) FROM operations",
+		"SELECT count(*) FROM nonce_ledger",
+		"SELECT count(*) FROM resource_locks",
+		"SELECT count(*) FROM audit_outbox",
+	} {
+		if err := db.QueryRow(query).Scan(&got[i]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got != want {
+		t.Fatalf("counts %v, want %v", got, want)
+	}
+}
+
+func TestRealSQLiteReserveAndReopen(t *testing.T) {
+	db, path := initRealDB(t)
+	ctx := context.Background()
+	c := sampleClaims()
+	store := NewStore(db)
+	r, err := store.ReserveVerified(ctx, c)
+	if err != nil || r != (Result{Outcome: New, State: "AUTHORIZED"}) {
+		t.Fatalf("new: %+v %v", r, err)
+	}
+	assertRealCounts(t, db, [4]int{1, 1, 1, 1})
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	db = openRealDB(t, path)
+	store = NewStore(db)
+	r, err = store.ReserveVerified(ctx, c)
+	if err != nil || r != (Result{Outcome: Existing, State: "AUTHORIZED"}) {
+		t.Fatalf("retry: %+v %v", r, err)
+	}
+	c.Nonce = strings.Repeat("1", 32)
+	r, err = store.ReserveVerified(ctx, c)
+	if err != nil || r.Outcome != Existing {
+		t.Fatalf("fresh nonce retry: %+v %v", r, err)
+	}
+	assertRealCounts(t, db, [4]int{1, 2, 1, 1})
+	c.RequestID = strings.Repeat("2", 32)
+	r, err = store.ReserveVerified(ctx, c)
+	if err != nil || r.Outcome != Denied {
+		t.Fatalf("competing request: %+v %v", r, err)
+	}
+	assertRealCounts(t, db, [4]int{1, 2, 1, 1})
+	var integrity string
+	if err := db.QueryRow("PRAGMA integrity_check").Scan(&integrity); err != nil || integrity != "ok" {
+		t.Fatal("integrity check failed", err, integrity)
+	}
+}
+
+func TestRealSQLiteRollback(t *testing.T) {
+	db, _ := initRealDB(t)
+	if _, err := db.Exec("CREATE TRIGGER fail_audit BEFORE INSERT ON audit_outbox BEGIN SELECT RAISE(ABORT,'fixture failure'); END"); err != nil {
+		t.Fatal(err)
+	}
+	r, err := NewStore(db).ReserveVerified(context.Background(), sampleClaims())
+	if err != ErrUnavailable || r.Outcome != Unavailable || r.State != "" {
+		t.Fatalf("audit failure acknowledged: %+v %v", r, err)
+	}
+	assertRealCounts(t, db, [4]int{})
+	if _, err := db.Exec("DROP TRIGGER fail_audit"); err != nil {
+		t.Fatal(err)
+	}
+	r, err = NewStore(db).ReserveVerified(context.Background(), sampleClaims())
+	if err != nil || r.Outcome != New {
+		t.Fatalf("rollback did not release reservation: %+v %v", r, err)
+	}
+	assertRealCounts(t, db, [4]int{1, 1, 1, 1})
+}
+
+func TestRealSQLiteConcurrency(t *testing.T) {
+	for _, conflict := range []bool{false, true} {
+		t.Run(fmt.Sprint(conflict), func(t *testing.T) {
+			db, _ := initRealDB(t)
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			store := NewStore(db)
+			var wg sync.WaitGroup
+			start := make(chan struct{})
+			results := make(chan Outcome, 8)
+			for i := 0; i < 8; i++ {
+				wg.Add(1)
+				go func(i int) {
+					defer wg.Done()
+					c := sampleClaims()
+					c.Nonce = fmt.Sprintf("%032x", i+1)
+					if conflict {
+						c.RequestID = fmt.Sprintf("%032x", i+1)
+					}
+					<-start
+					r, err := store.ReserveVerified(ctx, c)
+					if err != nil {
+						t.Errorf("reserve: %v", err)
+					}
+					results <- r.Outcome
+				}(i)
+			}
+			close(start)
+			wg.Wait()
+			close(results)
+			counts := map[Outcome]int{}
+			for outcome := range results {
+				counts[outcome]++
+			}
+			if counts[New] != 1 {
+				t.Fatal(counts)
+			}
+			if conflict {
+				if counts[Denied] != 7 {
+					t.Fatal(counts)
+				}
+				assertRealCounts(t, db, [4]int{1, 1, 1, 1})
+			} else {
+				if counts[Existing] != 7 {
+					t.Fatal(counts)
+				}
+				assertRealCounts(t, db, [4]int{1, 8, 1, 1})
+			}
+		})
+	}
+}
+
+func TestRealSQLiteWrongSchemaFailsClosed(t *testing.T) {
+	db, _ := initRealDB(t)
+	if _, err := db.Exec("PRAGMA user_version=2"); err != nil {
+		t.Fatal(err)
+	}
+	r, err := NewStore(db).ReserveVerified(context.Background(), sampleClaims())
+	if err != ErrUnavailable || r.Outcome != Unavailable {
+		t.Fatalf("wrong schema accepted: %+v %v", r, err)
+	}
+	assertRealCounts(t, db, [4]int{})
+}

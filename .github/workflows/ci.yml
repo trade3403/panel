@@ -61,6 +61,15 @@ jobs:
           name: sqlite-driver-evidence
           path: ${{ runner.temp }}/wardpanel-sqlite-driver-evidence/
           if-no-files-found: error
+      - name: Isolated pinned Go SQLite integration
+        run: bash scripts/ci/sqlite-driver-integration.sh "$RUNNER_TEMP/wardpanel-sqlite-integration"
+      - name: Archive Go SQLite integration evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: sqlite-go-integration
+          path: ${{ runner.temp }}/wardpanel-sqlite-integration/
+          if-no-files-found: warn
       - name: Build
         run: go build -trimpath -o "$RUNNER_TEMP/wardpanel-api" ./cmd/panel-api
       - name: Loopback smoke test
