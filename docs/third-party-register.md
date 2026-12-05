@@ -44,3 +44,5 @@ Run 47464154362 artifact 15908543355，ZIP SHA256 d9117b598c7cb431a9a1be45e25fcf
 第九批真实制品 15909032505 验证：icons-svg 4.6.0 发布 gitHead 7f2516ac91226d2b41f93b35cb5197c8d94f7189，LICENSE SHA256 5d367fb0a07340571542eb4ee8eb1add62d37b71bad6786a57c2e9a86bf76c70，GitHub blob dfe5c2183e82554ef991024afb81baac82c7e10a；is-mobile 5.0.0 gitHead 2708dd8f07d91f354a46b8dff3053abb6b840067，README 许可段 SHA256 66aa9feab8bb39aceebd69f2a357015d57ceab486d3c7a19ff8d3d4110a6d101，README blob 74b3b263d598ae96df0bce9cbc477cdd99fb8acd。两项准确版本及 tarball integrity 匹配，35 映射包候选文本完整。第十批固定发布 commit、来源 URL、原文 SHA256，禁止来源漂移与候选缺口；保存上游原文。此证据不等同全部分发合规/独立法律审核。
 
 第十批 Run 47467347618 Web job 145507317426 真实固定许可来源验收通过，artifact 15909949059，35 包候选、2 精确来源、0 缺口。第十一批同时核验入库许可原文与固定哈希，不依赖之前制品作为永久文件。人工许可审查及原生构建工具分发义务保持未完成。
+
+第十三批：针对 @rolldown/binding-linux-x64-gnu 与 -musl 1.3.4 两个实际安装 dev/optional 包，CI 核验精确 registry 元数据与已提交 lock 的 integrity、tarball、版本、许可匹配；记录 publisher gitHead 是否匹配已取得 Rolldown v1.3.4 固定参考 commit，实际 ELF64 x86-64 二进制哈希和上游两份许可原文哈希。未确认发布 commit 匹配前不声称匹配；记录 devOnly、mapped bundle 未包含，不把该结果视为所有编译器内联代码审查。dist 仅允许明确的 HTML/JS/CSS，哈希与前批构建库存一致；独立构建归档实际 Go 工具链 LICENSE/PATENTS（如有）。原生工具传递许可及全部最终分发物法律复核仍为 BLOCKED。

@@ -135,6 +135,11 @@ jobs:
           set -euo pipefail
           node --test tests/notice-evidence.test.mjs
           node scripts/notice-evidence.mjs
+      - name: Verify native build tool provenance and candidate distribution boundary
+        run: |
+          set -euo pipefail
+          node --test tests/distribution-evidence.test.mjs
+          node scripts/distribution-evidence.mjs
       - name: Record canonical web output digest
         id: web_digest
         run: |
@@ -342,6 +347,14 @@ jobs:
           test "$actual_go" = "$EXPECTED_GO"
           test "$actual_web" = "$EXPECTED_WEB"
           echo INDEPENDENT_BUILD_PASS | tee "$evidence/result.txt"
+          go_root="$(go env GOROOT)"
+          test -s "$go_root/LICENSE"
+          cp "$go_root/LICENSE" "$evidence/go-toolchain-LICENSE.txt"
+          if test -f "$go_root/PATENTS"; then
+            cp "$go_root/PATENTS" "$evidence/go-toolchain-PATENTS.txt"
+          fi
+          (cd "$evidence" && sha256sum go-toolchain-*.txt > go-license.sha256)
+          go version -m "$RUNNER_TEMP/wardpanel-independent-api" > "$evidence/go-build-info.txt"
       - name: Archive independent build evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
