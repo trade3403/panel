@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "upstream": {
+    "repository": "rolldown/rolldown",
+    "release": "v1.3.4",
+    "commit": "7b6091df36258c6c908243ec15549872275e4413",
+    "workflowRun": 45825252110,
+    "publishJob": 139936710839,
+    "workflowConclusion": "success"
+  },
+  "wardpanel": {
+    "commit": "a85bd463bab9c891df889d41ae34797f8ecf5193",
+    "run": 47470203221,
+    "job": 145516664342,
+    "artifact": 15911570689,
+    "archiveSha256": "20ac84bb7203d1708e4b62aba3e5c16385d62b85388dce5ccb6e235451a9728c"
+  },
+  "method": "Downloaded upstream workflow artifact archives; checked ZIP SHA256 against GitHub artifact metadata and .node SHA256 and byte count against actual installed binaries in WardPanel CI evidence. Neither npm manifest provides gitHead. Not a cryptographic source-build attestation or full transitive license audit.",
+  "bindings": {
+    "@rolldown/binding-linux-x64-gnu": {
+      "version": "1.3.4",
+      "artifactId": 15120253102,
+      "archiveSha256": "2cec7b76a1e71cf142f08c14e6cdc23436fa37ca5167ee7fbd269f2a322b1d63",
+      "file": "rolldown-binding.linux-x64-gnu.node",
+      "bytes": 22309712,
+      "sha256": "50b3dd51fed2a8dedf9cd735abc7fef69bf3d6f9a159ba58af06cf8bfc559674"
+    },
+    "@rolldown/binding-linux-x64-musl": {
+      "version": "1.3.4",
+      "artifactId": 15119244325,
+      "archiveSha256": "00179acde12e8b93393324df6c20390bd05ccf211d5a99fdd79143e124d54311",
+      "file": "rolldown-binding.linux-x64-musl.node",
+      "bytes": 22385024,
+      "sha256": "60d96895e6cae82f1f4e10e081735ffcae7aa08bb05723d219fde69602103ec2"
+    }
+  }
+}

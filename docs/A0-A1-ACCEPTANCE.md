@@ -1,5 +1,5 @@
 # A0/A1 阶段放行报告（候选，不是批准）
-基准 2026-12-05 / d20c6ed3ad86cd346da8145f8ba7c3ef87283647 / Run 47469255754。第十二批 5/5 通过。以 SECURITY-GATES 为准。
+基准 2026-12-05 / a85bd463bab9c891df889d41ae34797f8ecf5193 / Run 47470203221。第十三批 5/5 通过。以 SECURITY-GATES 为准。
 ## 已验收的开发范围
 - 无特权 Go health API、回环边界、非 root、systemd 动态 UID/零 capabilities/NoNewPrivs/只读挂载与合成文件限制。
 - Go fmt/vet/race/fuzz、前端类型/单元/Chromium、CSP 开发预览及安全边界策略。
@@ -7,8 +7,8 @@
 - 独立 hosted VM Go/Web 重建哈希一致，开发制品可核验；非生产签名发行。
 ## 已验收进程故障恢复
 真实 systemd 临时单元端口冲突拒绝、受控 SIGKILL、单次自动恢复、更换 PID（3833→3906）后重新验证 UID/GID/cap/NNP 与文件隔离、停止后监听消失。证据 47469255754 / 145513577021 / artifact 15910996723。仅无状态健康 API；不是持久事务恢复、重启/磁盘故障或站点隔离。
-## 第十三批待验收
-两个原生 Rolldown 1.3.4 平台包精确 npm 发布信息及实际 ELF 哈希、开发与候选分发文件边界、Go 工具链 LICENSE/PATENTS（如存在）归档。仅证据，不自动批准发行或原生传递许可。
+## 第十三批已验收及第十四批补充来源证据
+两个原生 Rolldown 1.3.4 平台包 registry 精确匹配；实际 dist 三文件、35 映射包，无原生绑定；Go LICENSE/PATENTS 已归档。两项 npm gitHead 为 null，后续通过上游成功发布 Run 45825252110 的原生制品下载比对关闭二进制来源匹配缺口。证据与固定哈希见 docs/evidence/rolldown-v1.3.4-binary-origin.json。第十四批新增哈希回归门禁待 CI。不是密码学构建证明、完整传递许可或发行批准。
 ## 明确剩余阻断
 | 项目 | 缺口 | 可执行后续与验收证据 |
 |---|---|---|

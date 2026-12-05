@@ -9,6 +9,18 @@ import {validateManifest} from './notice-evidence.mjs';
 const nativeNames=['@rolldown/binding-linux-x64-gnu','@rolldown/binding-linux-x64-musl'];
 const upstreamCommit='7b6091df36258c6c908243ec15549872275e4413';
 const hash=bytes=>crypto.createHash('sha256').update(bytes).digest('hex');
+const nativeReference=JSON.parse(fs.readFileSync(new URL('../../docs/evidence/rolldown-v1.3.4-binary-origin.json',import.meta.url),'utf8'));
+
+export function verifyNativeOrigin(name,version,binary){
+  const pin=nativeReference.bindings[name];
+  assert.ok(pin,'Native tool has no verified reference '+name);
+  assert.equal(nativeReference.upstream.commit,upstreamCommit);
+  assert.equal(version,pin.version,'Native version changed');
+  assert.equal(binary.file,pin.file,'Native filename changed');
+  assert.equal(binary.bytes,pin.bytes,'Native byte count changed');
+  assert.equal(binary.sha256,pin.sha256,'Native SHA256 differs from verified upstream artifact');
+  return {upstreamRun:nativeReference.upstream.workflowRun,upstreamCommit,artifactId:pin.artifactId,archiveSha256:pin.archiveSha256,binarySha256:pin.sha256,method:'verified-upstream-workflow-artifact-binary-match'};
+}
 
 export function checkDistribution(dist,bundle,lock){
   assert.ok(dist.files.length>0,'Empty distribution');
@@ -80,9 +92,10 @@ async function main(){
     const {url,data}=await registryManifest(name,entry.version);
     validateManifest(data,pkg,entry);
     const binary=nativeBinaryEvidence(dir);
+    const verifiedOrigin=verifyNativeOrigin(name,entry.version,binary);
     native.push({name,version:entry.version,registryURL:url,integrity:entry.integrity,
       publisherGitHead:data.gitHead??null,publisherCommitMatchesReference:data.gitHead===upstreamCommit,
-      upstreamReference:upstreamCommit,license:data.license,binary,devOnly:true,
+      upstreamReference:upstreamCommit,license:data.license,binary,verifiedOrigin,devOnly:true,
       inMappedBundle:false,manualNativeTransitiveReviewRequired:true});
   }
   const sourceEvidence=[];
@@ -96,6 +109,6 @@ async function main(){
     nativeTools:native,sourceEvidence,
     scope:'Only current web/dist and mapped JS modules; no claim about compiler-inlined or all transitive native code'};
   fs.writeFileSync(path.join(out,'distribution-boundary.json'),JSON.stringify(record,null,2));
-  console.log(JSON.stringify({status:record.status,files:dist.files.length,mappedPackages:bundle.packages.length,nativeRegistryMatches:native.length,nativePublisherCommitMatches:native.filter(n=>n.publisherCommitMatchesReference).length,nativeToolsInMappedBundle:0}));
+  console.log(JSON.stringify({status:record.status,files:dist.files.length,mappedPackages:bundle.packages.length,nativeRegistryMatches:native.length,nativePublisherCommitMatches:native.filter(n=>n.publisherCommitMatchesReference).length,nativeVerifiedArtifactMatches:native.filter(n=>n.verifiedOrigin).length,nativeToolsInMappedBundle:0}));
 }
 if(process.argv[1]&&path.resolve(process.argv[1])===fileURLToPath(import.meta.url))await main();

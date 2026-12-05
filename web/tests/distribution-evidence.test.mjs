@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
-import {checkDistribution,nativeBinaryEvidence} from '../scripts/distribution-evidence.mjs';
+import {checkDistribution,nativeBinaryEvidence,verifyNativeOrigin} from '../scripts/distribution-evidence.mjs';
 
 test('distribution boundary rejects untracked, modified and native files',()=>{
   const dist={files:[{file:'index.html',sha256:'a'},{file:'assets/app.js',sha256:'b'}]};
@@ -31,4 +31,14 @@ test('native binding metadata checks ELF architecture and rejects malformed file
     fs.writeFileSync(name,'not ELF');
     assert.throws(()=>nativeBinaryEvidence(dir));
   }finally{fs.rmSync(dir,{recursive:true,force:true});}
+});
+
+test('verified upstream native binary pins reject changed identity and digest',()=>{
+  const name='@rolldown/binding-linux-x64-gnu';
+  const binary={file:'rolldown-binding.linux-x64-gnu.node',bytes:22309712,sha256:'50b3dd51fed2a8dedf9cd735abc7fef69bf3d6f9a159ba58af06cf8bfc559674'};
+  assert.equal(verifyNativeOrigin(name,'1.3.4',binary).artifactId,15120253102);
+  assert.throws(()=>verifyNativeOrigin(name,'1.3.5',binary));
+  assert.throws(()=>verifyNativeOrigin(name,'1.3.4',{...binary,bytes:1}));
+  assert.throws(()=>verifyNativeOrigin(name,'1.3.4',{...binary,sha256:'0'.repeat(64)}));
+  assert.throws(()=>verifyNativeOrigin('unknown','1.3.4',binary));
 });
