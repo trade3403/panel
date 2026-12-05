@@ -46,6 +46,7 @@ type snapshotFixture struct {
 	state        savedLedger
 	blocked      bool
 	beforeRename func() error
+	afterRename  func() error
 }
 
 func emptySavedLedger() savedLedger {
@@ -119,10 +120,19 @@ func openSnapshot(path string) (*snapshotFixture, error) {
 }
 
 func persistSnapshot(path string, s savedLedger, beforeRename func() error) error {
+	return persistSnapshotWithHooks(path, s, beforeRename, nil)
+}
+
+func persistSnapshotWithHooks(path string, s savedLedger, beforeRename, afterRename func() error) error {
 	raw, err := encodeSnapshot(s)
 	if err != nil {
 		return err
 	}
+	return atomicFixtureWrite(path, raw, beforeRename, afterRename)
+}
+
+// The caller supplies only trusted paths under a disposable fixture directory.
+func atomicFixtureWrite(path string, raw []byte, beforeRename, afterRename func() error) error {
 	dir := filepath.Dir(path)
 	f, err := os.CreateTemp(dir, ".ledger-")
 	if err != nil {
@@ -146,6 +156,11 @@ func persistSnapshot(path string, s savedLedger, beforeRename func() error) erro
 	}
 	if err := os.Rename(f.Name(), path); err != nil {
 		return err
+	}
+	if afterRename != nil {
+		if err := afterRename(); err != nil {
+			return err
+		}
 	}
 	d, err := os.Open(dir)
 	if err != nil {
@@ -208,7 +223,7 @@ func (l *snapshotFixture) reserve(raw []byte, g fixtureGrant, sig []byte, pub ed
 	next := cloneSavedLedger(l.state)
 	next.Nonces[g.Nonce] = g.RequestID
 	next.Requests[g.RequestID] = record
-	if err := persistSnapshot(l.path, next, l.beforeRename); err != nil {
+	if err := persistSnapshotWithHooks(l.path, next, l.beforeRename, l.afterRename); err != nil {
 		l.blocked = true
 		return "unavailable"
 	}

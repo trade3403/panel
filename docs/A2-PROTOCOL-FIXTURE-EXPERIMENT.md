@@ -20,3 +20,8 @@ c13656ce4e55ccad2571ea8d189ac769b1dbd2cc / 47481387092：Go 145552930366、Web 1
 9eda7b14754e0382698e0796f1ac943f214bd2f4 / 47482399925：Go 145556154619、Web 145556154630、Security 145556154395 success；Linux 145556156253 与 independent-build 145556431268 skipped。真实 Go 日志 TestFixtureReplayLedger 6/6 与 TestFixtureConcurrentReservation 3/3 success（每组 64 协程，共 192）；未证明跨进程或重启持久化。
 ## A2.4 持久预约账本实验（待 CI）
 新增 snapshot_test.go，仅 _test.go 及临时测试目录，使用 Go 标准库文件快照作为持久化语义实验，不是既定 SQLite 实现，未引入未经审核的新数据库依赖。固定 schema、容量上限、规范编码与 SHA256 校验、nonce 和 request 关联不变量；有效请求先验签，再在单写者 mutex 内生成新快照，临时文件写入、Sync、Close、同目录 Rename、目录 Sync 均成功才返回 new/existing。写失败阻断实例，显式重开才恢复。测试包含重开后重放、重试 nonce 持久、拒绝覆盖旧账本、注入 rename 前失败、丢失/截断/校验不符/尾随/超限/孤立 nonce。校验和仅检测意外损坏，不能防恶意写入；单进程单写者、测试目录，不提供跨进程锁、事务回滚、真实崩溃/断电保证或系统执行；未模拟 rename 后失败的结果不确定窗口，后续单独测试。正式 SQLite、持久事务状态机、独立授权、特权代码仍待审核及验收。本批结果待 CI。
+
+## A2.4 验收
+ba2032295555fa6aa296731dca142c76e12034ad / 47483487575：Go 145559613421、Web 145559613725、Security 145559613174 success；Linux 145559614415、independent-build 145559891692 skipped。TestSnapshotRecovery、TestSnapshotWriteFailure、TestSnapshotCorruption（6/6 子测试）、并发防重放回归均通过。
+## A2.5 故障恢复与回滚实验（待 CI）
+将已有快照写入提取为固定测试目录的原子写 helper，增加 rename 后、目录 sync 前的故障注入：实例不确认结果、不继续写，显式重开观察已可见记录并返回 existing。该注入不模拟断电或证明 rename 已耐久。新增 recovery_test.go，仅 _test.go，独立合成 marker 的 old/new 与 journal，PREPARED/APPLYING/VERIFYING/COMMITTED/ROLLING_BACK/ROLLED_BACK/NEEDS_INTERVENTION；5 个前向中断窗口、7 个回滚与未知状态场景、损坏 journal 保留及不确定账本测试。恢复实际读取 marker 与 journal，明确已执行则只提交状态、未执行则终止、已持久化回滚意图才可恢复旧 marker；异常与未知进入 NEEDS_INTERVENTION 并保持，不自动重放前向动作。重复恢复检查终态持久化和无重复回滚。单一合成 marker 无并发系统写者，账本与 marker journal 尚未合并、无实际进程终止/断电、无 SQLite、无真实外部动作或多资源事务保证；后续须单独验收。无运行时新增功能、不修改 A1 PR 或 main，独立审核未完成。
