@@ -52,6 +52,15 @@ jobs:
           go test ./internal/authprotocol -run '^$' -fuzz '^FuzzRawRequest$' -fuzztime=15s -parallel=2
       - name: Candidate SQLite transaction contract
         run: python3 scripts/ci/sqlite-contract-test.py
+      - name: Collect pinned SQLite driver source and notice inventory
+        run: bash scripts/ci/sqlite-driver-inventory.sh "$RUNNER_TEMP/wardpanel-sqlite-driver-evidence"
+      - name: Archive SQLite driver inventory
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: sqlite-driver-evidence
+          path: ${{ runner.temp }}/wardpanel-sqlite-driver-evidence/
+          if-no-files-found: error
       - name: Build
         run: go build -trimpath -o "$RUNNER_TEMP/wardpanel-api" ./cmd/panel-api
       - name: Loopback smoke test
