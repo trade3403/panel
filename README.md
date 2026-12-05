@@ -166,3 +166,7 @@ API /api/v1，OpenAPI 合约；统一错误码、请求 ID、分页、幂等键�
 ### A1 第五批：Linux 隔离验证与安全验收矩阵
 
 [第五批记录](docs/A1-BATCH5.md)、[安全验收矩阵](docs/SECURITY-GATES.md)。前批 Run 47458725865 Go/Web 均成功，真实 fuzz 日志 631089 次执行通过。新增独立一次性 GitHub Ubuntu VM 中的 systemd 动态用户沙箱验收与构建证据；不是生产安装程序，不运行自托管 runner 或 fork PR 特权测试。实际本批结果待 CI，A0/A1 放行门禁仍未全部完成。
+
+### A1 第六批：供应链扫描门禁
+
+[第六批记录](docs/A1-BATCH6.md)。前批 CI 47460984321 三项任务成功，真实 Linux 隔离日志已核对。新增 Gitleaks、gosec、govulncheck 固定版本扫描，保留报告，发现问题或工具执行失败即阻断；不关闭检查，不等同独立审计。A0/A1 仍有未完成门禁，不进入 A2、不部署。

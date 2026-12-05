@@ -6,3 +6,6 @@ Go job 145478646347：格式/vet/race 通过；路由 fuzz 实际 631089 次（1
 
 ## 首轮失败与修复
 Run 47459980831，Go/Web 成功，linux-isolation job 145482853533 失败。构建证据通过，下载 artifact 15905733952 并实际校验 ZIP SHA256 c711881110bf3bff1345c8b05473de9a27f26f9c259f980fc97223c1cda70db2；root-refusal.txt 为 `timeout: failed to run command ‘/run/wardpanel-ci.w61Ll51T/panel-api’: Permission denied`，isolation.log 为空。实际程序尚未启动，不能据此宣称 root 拒绝测试通过；/run 的执行限制为可能原因，原失败证据未记录挂载参数。将 root 所有的独立临时目录改到 /opt，显式检查 mount noexec，保留 root 执行必须由程序以退出码 1 和固定错误拒绝、动态用户和全部隔离测试。增加 ERR 行号、root 拒绝输出、失败 systemd 状态/日志，使用外层 pipefail + tee 可靠归档；不更改挂载或安全策略、不降低门禁。待重测。
+
+## 重测通过
+CI 47460984321，commit dddc20e262f43e6877734bd980149d2d651b38a2，3/3 job 成功。Linux job 145486184212：ROOT_REFUSAL_EXIT_CODE 1、ROOT_EXECUTION_REFUSED、实际 Uid/Gid 63903（四列一致）、五组 Cap 全零、NoNewPrivs=1、DynamicUser=yes、ProtectSystem=strict、ISOLATION_FIXTURE_PASS、LINUX_ISOLATION_PASS；制品 15905619266。仅证明当前开发 API 在一次性托管 VM 的受限服务测试，不宣称整个生产面板安全。

@@ -191,3 +191,55 @@ jobs:
           name: linux-isolation-evidence
           path: ${{ runner.temp }}/wardpanel-linux-evidence/
           if-no-files-found: warn
+
+  security-scans:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      GOTOOLCHAIN: local
+      GOTELEMETRY: 'off'
+      GOPROXY: https://proxy.golang.org
+      GOSUMDB: sum.golang.org
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version: '1.27.4'
+          cache: false
+      - name: Verify pinned security tools
+        run: |
+          set -euo pipefail
+          test "$(id -u)" -ne 0
+          test "$(go env GOVERSION)" = go1.27.4
+          mkdir -p "$RUNNER_TEMP/wardpanel-scanners" "$RUNNER_TEMP/wardpanel-scan-evidence"
+          bash scripts/ci/security-tools.sh "$RUNNER_TEMP/wardpanel-scanners" "$RUNNER_TEMP/wardpanel-scan-evidence"
+      - name: Secret detection (history and tracked working tree)
+        run: |
+          set -euo pipefail
+          tools="$RUNNER_TEMP/wardpanel-scanners"
+          evidence="$RUNNER_TEMP/wardpanel-scan-evidence"
+          "$tools/gitleaks" git --log-opts="--all" --redact=100 --no-banner --report-format=json --report-path="$evidence/gitleaks-history.json" .
+          "$tools/gitleaks" dir --redact=100 --no-banner --report-format=json --report-path="$evidence/gitleaks-tree.json" .
+          echo SECRET_SCAN_PASS
+      - name: Go static security analysis
+        if: success() || failure()
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/wardpanel-scanners/gosec" -fmt=json -out="$RUNNER_TEMP/wardpanel-scan-evidence/gosec.json" ./...
+          echo GOSEC_PASS
+      - name: Go reachable vulnerability analysis
+        if: success() || failure()
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/wardpanel-scanners/govulncheck" ./... 2>&1 | tee "$RUNNER_TEMP/wardpanel-scan-evidence/govulncheck.txt"
+          echo GOVULNCHECK_PASS
+      - name: Archive security evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: security-scan-evidence
+          path: ${{ runner.temp }}/wardpanel-scan-evidence/
+          if-no-files-found: error

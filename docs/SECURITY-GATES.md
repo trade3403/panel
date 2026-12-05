@@ -1,5 +1,5 @@
 # WardPanel 安全验收矩阵（开发门禁）
-状态更新基准：2026-12-05，commit 28c48b3050a04700f027ff74af081e0e65987d5a / CI 47458725865。
+状态更新基准：2026-12-05，commit dddc20e262f43e6877734bd980149d2d651b38a2 / CI 47460984321。
 PASS 表示指定有限检查有证据，PENDING 表示已实现测试但未收到成功证据，BLOCKED 表示未实现或缺少环境/审查。单个检查通过不等于对应 SEC 全量通过。每次更新须绑定真实 commit/run/job、日志/制品、环境及范围；失败保留历史。
 | 门禁 | 检查 | 状态 | 证据/缺口 |
 |---|---|---|---|
@@ -10,11 +10,12 @@ PASS 表示指定有限检查有证据，PENDING 表示已实现测试但未收�
 | A1 | 固定 lock、npm ci、高危审计门禁 | PASS | 47458725865 / 145478646035；不证明不存在未知漏洞 |
 | A1 | 真实浏览器与后端 HTTP 联调 | PASS | 同一 Web job，12 条 BROWSER_PASS |
 | A1 | HTTP 路由拒绝与 fuzz | PASS | 同一 Go job，631089 次执行，15s；开发健康接口有限范围 |
-| A1/SEC-01 | 真实 root 拒绝与动态用户进程隔离 | PENDING | 本批 linux-isolation job，等待真实 CI |
-| A1/SEC-01 | 真实进程 cap/NNP、合成文件和 socket 限制 | PENDING | 同上；不包含未来 authz/exec |
-| A1/SEC-10 | 回环地址与停止后监听检查 | PENDING | 同上；公网 TLS、限流、SSRF、出站控制未实现 |
-| A1 | 供应链：二进制 ELF/哈希/构建信息 | PENDING | 本批 CI；尚未证明完全可重复构建或签名 |
-| A1 | 完整 secret/SAST/Go 漏洞扫描与独立审核 | BLOCKED | 尚未配置和验收 |
+| A1/SEC-01 | 真实 root 拒绝与动态用户进程隔离 | PASS | 47460984321 / 145486184212，ROOT_EXECUTION_REFUSED、UID/GID 63903 |
+| A1/SEC-01 | 真实进程 cap/NNP、合成文件和 socket 限制 | PASS | 同上，五组 cap=0、NoNewPrivs=1、ISOLATION_FIXTURE_PASS；不包含未来 authz/exec |
+| A1/SEC-10 | 回环地址与停止后监听检查 | PASS | 同上，LINUX_ISOLATION_PASS；公网 TLS、限流、SSRF、出站控制未实现 |
+| A1 | 供应链：二进制 ELF/哈希/构建信息 | PASS | 同上，制品 15905619266；尚未证明完全可重复构建或签名 |
+| A1 | Gitleaks / gosec / govulncheck | PENDING | 第六批新增 security-scans，等待真实结果 |
+| A1 | 完整安全扫描与独立审核 | BLOCKED | 扫描工具覆盖有限；前端 SAST、CI/工具链全面审查及独立审核仍待完成 |
 | SEC-01/02/03/07 | 独立授权、特权动作、失陷与事务恢复 | BLOCKED | A2 尚未启动 |
 | SEC-08 | 认证/凭据/会话/CSRF | BLOCKED | A3 尚未启动 |
 | SEC-04/05 | 文件与站点隔离 | BLOCKED | A4 尚未启动 |

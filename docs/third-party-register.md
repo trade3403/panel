@@ -28,3 +28,7 @@ React/react-dom 19.3.1、Ant Design 6.7.2、Vite 8.4.1、TypeScript 5.9.3、@typ
 ## A1 第四批锁文件入库修复
 
 Run 47457830822 Web job 145475660483 的 88 个连续分段完整恢复，Git blob SHA1 校验通过（bc99586847263f1842e365719d4786b5c410411f），已纳入 web/package-lock.json。永久构建不再依赖历史制品有效期，CI 每次校验 SHA256 51f00beb459f17b32519a009bb7790686a2548aa3ef1f67a6e2e0f2e0998e8c2。此前临时方案已移除；许可全文及实际分发物审核仍未完成。
+
+## 第六批 CI 扫描工具登记
+
+仅 CI 使用、不随面板分发、不添加运行时 Go module。2026-12-05 GitHub release API 核验 Gitleaks v8.30.1 Linux x64 归档 SHA256 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb，MIT LICENSE blob 3c270b36c539ca8fbc4cc1017d3cbb7be1e44bbc；gosec v2.30.0 Linux amd64 归档 SHA256 3fcce2c4e802ff4169217874602a7df355e9a37bcb6ffaa34b08f3d5f336cdfb，Apache-2.0 LICENSE.txt blob 1756c7821626446859e1a11c54789a2b38ec79c6；govulncheck golang.org/x/vuln v1.10.0，pkg.go.dev 版本页及 GitHub tag LICENSE 已核验，BSD-3-Clause blob 2a7cf70da6e498df9c11ab6a5eaa2ddd7af34da4，Go 公共代理及 sumdb 校验。固定版本、固定 release archive digest，安装不执行任意远程 shell，不使用第三方扫描 Action。许可证全文已读取，工具传递依赖/签名和前端实际分发物全面审核仍未完成。
