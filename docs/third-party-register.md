@@ -9,7 +9,7 @@
 | 1Panel-dev/1Panel | 283ce138757092ef1a7688589010d1a45e8dba84 | f288702d2fa16d3cdf0035b15a9fcbc552cd88e7 | GPL-3.0；独立实现功能，不复制实现 |
 | midoks/mdserver-web | 5b641b908c45425924e49acb9b62ff95381e92fc | f37a89ca4c2dfd40493f5e5e0f809ccc1552b63c | Apache-2.0；仅研究 |
 | coollabsio/coolify | 7fa9d342e62733461726c49abb12b5635c7f477a | e3cc59461d6f83676efd1eb85ae82384a10de2a5 | Apache-2.0；仅研究 |
-| aaPanel/BaoTa | 44e6d055aecf93aa633a85c7053c61e62cd40801 | 未记录 | 自定义许可；已有前期抽样，完整复核仍待完成；只研究公开功能，不移植代码 |
+| aaPanel/BaoTa | 44e6d055aecf93aa633a85c7053c61e62cd40801 | 89a7ead7835e8d3fccc44a90d1dafcd6350e42ca | 自定义许可；已有前期抽样，完整复核仍待完成；只研究公开功能，不移植代码 |
 
 首批运行时代码只使用 Go 标准库，没有第三方 Go module。工具链拟锁定 Go 1.27.4（官方 https://go.dev/doc/devel/release 2026-11-10 安全修复版）；具体下载与编译待 CI 验证。CI 使用 actions/checkout v4 commit 11d5960a326750d5838078e36cf38b85af677262 和 actions/setup-go v5 commit 40f1582b2485089dde7abd97c1529aa768e1baff（GitHub 标签解析，固定 SHA）。CI 工具的许可证及传递依赖仍待完整登记，不能视为发行组件审查完成。React/Ant Design/Vite 未引入，锁定版本和依赖许可待前端批次审查。
 
@@ -34,3 +34,7 @@ Run 47457830822 Web job 145475660483 的 88 个连续分段完整恢复，Git bl
 仅 CI 使用、不随面板分发、不添加运行时 Go module。2026-12-05 GitHub release API 核验 Gitleaks v8.30.1 Linux x64 归档 SHA256 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb，MIT LICENSE blob 3c270b36c539ca8fbc4cc1017d3cbb7be1e44bbc；gosec v2.30.0 Linux amd64 归档 SHA256 3fcce2c4e802ff4169217874602a7df355e9a37bcb6ffaa34b08f3d5f336cdfb，Apache-2.0 LICENSE.txt blob 1756c7821626446859e1a11c54789a2b38ec79c6；govulncheck golang.org/x/vuln v1.10.0，pkg.go.dev 版本页及 GitHub tag LICENSE 已核验，BSD-3-Clause blob 2a7cf70da6e498df9c11ab6a5eaa2ddd7af34da4，Go 公共代理及 sumdb 校验。固定版本、固定 release archive digest，安装不执行任意远程 shell，不使用第三方扫描 Action。许可证全文已读取，工具传递依赖/签名和前端实际分发物全面审核仍未完成。
 
 第七批 CI 工具 actionlint v1.7.12：GitHub release API Linux amd64 tar.gz SHA256 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8；MIT LICENSE.txt 全文 blob 69292aedc9113498e83d72e48d38894f9a2a2eb6，仅 CI 使用，不随发行物分发。新增实际安装 npm 包 license/copyright/notice 文件库存和 SHA256 归档；缺失文本记录为待审查，未完成实际 bundle 对应归属及第三方传递依赖的完整人工许可审核。
+
+## 第八批许可缺失追踪
+
+Run 47464154362 artifact 15908543355，ZIP SHA256 d9117b598c7cb431a9a1be45e25fcf70f03269df01989cf55025eb5426ad52b2，实际下载验证后读取库存：93 已安装（73 非 dev），25 可选未安装，4 项缺根文本：@ant-design/icons-svg 4.6.0、is-mobile 5.0.0（运行时）；@rolldown/binding-linux-x64-gnu 与 -musl 1.3.4（dev）。is-mobile v5.0.0 上游 README.md blob 74b3b263d598ae96df0bce9cbc477cdd99fb8acd 内完整 MIT 许可原文；Rolldown v1.3.4 commit 7b6091df36258c6c908243ec15549872275e4413，LICENSE blob afc0cdbabfb99ed4030bf9be2b852977f1ed72a0、THIRD-PARTY-LICENSE blob d18576bc73c30b397445aa150851692044d33414，已保存原文于 docs/licenses。仍需核实 npm 包与上游精确发布对应关系、原生工具传递许可。icons-svg 4.6.0 精确标签读取失败，master LICENSE blob dfe5c2183e82554ef991024afb81baac82c7e10a 仅供参考，不用浮动分支替代版本证据。新增实际 bundle 模块库存及构建哈希；不可据此断言所有第三方代码来源均已完全映射。宝塔固定 commit license.txt blob 89a7ead7835e8d3fccc44a90d1dafcd6350e42ca 完整获取，自定义许可，不移植。

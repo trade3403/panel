@@ -119,14 +119,22 @@ jobs:
           node --test tests/frontend-policy.test.mjs
       - name: Collect installed dependency license texts
         run: node scripts/license-evidence.mjs
-      - name: Archive installed license evidence
+      - name: Build frontend and compare repeated build output
+        env:
+          WARDPANEL_BUILD_EVIDENCE: '1'
+        run: |
+          set -euo pipefail
+          npm run build
+          node scripts/build-evidence.mjs first
+          npm run build
+          node scripts/build-evidence.mjs second
+      - name: Archive installed license and build evidence
+        if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: web-license-evidence
           path: web/license-evidence/
           if-no-files-found: error
-      - name: Build frontend
-        run: npm run build
       - name: Real Go and frontend HTTP integration
         run: |
           set -euo pipefail
@@ -186,6 +194,9 @@ jobs:
           test "$(go env GOVERSION)" = go1.27.4
           mkdir -p "$RUNNER_TEMP/wardpanel-linux-evidence"
           go build -trimpath -buildvcs=true -o "$RUNNER_TEMP/wardpanel-api" ./cmd/panel-api
+          go build -trimpath -buildvcs=true -o "$RUNNER_TEMP/wardpanel-api-repeat" ./cmd/panel-api
+          cmp "$RUNNER_TEMP/wardpanel-api" "$RUNNER_TEMP/wardpanel-api-repeat"
+          echo GO_REPEAT_BUILD_IDENTICAL | tee "$RUNNER_TEMP/wardpanel-linux-evidence/repeat-build.txt"
           sha256sum "$RUNNER_TEMP/wardpanel-api" | tee "$RUNNER_TEMP/wardpanel-linux-evidence/binary.sha256"
           go version -m "$RUNNER_TEMP/wardpanel-api" | tee "$RUNNER_TEMP/wardpanel-linux-evidence/build-info.txt"
           readelf -l "$RUNNER_TEMP/wardpanel-api" > "$RUNNER_TEMP/wardpanel-linux-evidence/elf.txt"

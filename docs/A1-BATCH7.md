@@ -9,3 +9,6 @@
 
 ## 首轮 CI 失败与修复
 Run 47463241936 / commit 4ccb090abadb9a66ea7a03b86493a0b95ce3954b：Go、Web、Linux 三项成功，security-scans job 145493651141 失败。日志显示 actionlint 已正常执行，Python workflow-policy.py 第 16 行 runs-on 负向正则误判（可回溯空白使合法标签被拒绝），AssertionError。Go 静态安全及漏洞扫描仍成功，密钥扫描因前置失败跳过。修复使用逐行 fullmatch 检查固定标签，并新增合法标签、非法 runner、危险事件、写权限、浮动 action 和凭据保留回归用例；密钥扫描改为在前置失败时也执行，不降低安全门禁。Web job 145493651687 实际输出 FRONTEND_POLICY_PASS、PREVIEW_SECURITY_HEADERS_PASS，12 条 BROWSER_PASS，实际安装 93 项、可选未安装 25 项、4 项根许可文本缺失，license artifact 15908311884；后续需核对这 4 项，不能宣称许可审查完成。本次修复等待重测。
+
+## 重测通过
+CI 47464154362 / commit b30516ef86f9b257f27a9c22c574066ede64247d，4/4 jobs 成功。Web job 145496661317：FRONTEND_POLICY_PASS、PREVIEW_SECURITY_HEADERS_PASS、license artifact 15908543355；实际安装 93、可选未安装 25、根文本缺失 4。Security job 145496661649：3 组策略回归、WORKFLOW_POLICY_PASS、17 commits scanned、no leaks found、GOSEC_PASS、No vulnerabilities found；artifact 15908248851。全部 CI 通过，不替代完整审查。
