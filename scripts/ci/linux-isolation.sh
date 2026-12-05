@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Disposable GitHub-hosted VM only. This fixture is not an installer.
-set -euo pipefail
+set -Eeuo pipefail
+trap 'rc=$?; printf "ISOLATION_ERROR line=%s rc=%s\n" "$LINENO" "$rc" >&2; exit "$rc"' ERR
 test "${GITHUB_ACTIONS:-}" = true
 test "${RUNNER_ENVIRONMENT:-}" = github-hosted
 test "${RUNNER_OS:-}" = Linux
@@ -15,16 +16,26 @@ evidence="$2"
 test -f "$binary"
 test -d "$evidence"
 unit="wardpanel-ci-${GITHUB_RUN_ID:?}-${GITHUB_RUN_ATTEMPT:?}.service"
-work="$(sudo -n mktemp -d /run/wardpanel-ci.XXXXXXXX)"
+work="$(sudo -n mktemp -d /opt/wardpanel-ci.XXXXXXXX)"
 cleanup() {
   rc=$?
-  trap - EXIT
+  trap - EXIT ERR
+  if test "$rc" -ne 0; then
+    sudo -n systemctl status "$unit" --no-pager > "$evidence/failure-unit-status.txt" 2>&1 || true
+    sudo -n journalctl -u "$unit" --no-pager -o cat > "$evidence/failure-unit.log" 2>&1 || true
+    cat "$evidence/failure-unit-status.txt" "$evidence/failure-unit.log"
+  fi
   sudo -n systemctl stop "$unit" >/dev/null 2>&1 || true
   sudo -n rm -rf -- "$work"
   exit "$rc"
 }
 trap cleanup EXIT
-exec > >(tee "$evidence/isolation.log") 2>&1
+echo "FIXTURE_PATH $work"
+findmnt -n -o TARGET,OPTIONS --target "$work" | tee "$evidence/mount.txt"
+mount_options="$(findmnt -n -o OPTIONS --target "$work")"
+case ",$mount_options," in
+  *,noexec,*) echo "Fixture executable filesystem required"; exit 1 ;;
+esac
 
 sudo -n chmod 0755 "$work"
 sudo -n install -m 0755 "$binary" "$work/panel-api"
@@ -35,10 +46,10 @@ sudo -n install -d -m 0777 "$work/write-probe"
 test -w "$work/write-probe"
 test ! -r "$work/root-only"
 
-set +e
-sudo -n timeout 5s "$work/panel-api" > "$evidence/root-refusal.txt" 2>&1
-root_rc=$?
-set -e
+root_rc=0
+sudo -n timeout 5s "$work/panel-api" > "$evidence/root-refusal.txt" 2>&1 || root_rc=$?
+printf 'ROOT_REFUSAL_EXIT_CODE %s\n' "$root_rc"
+cat "$evidence/root-refusal.txt"
 test "$root_rc" -eq 1
 grep -F 'panel-api requires an ordinary, non-setuid user' "$evidence/root-refusal.txt"
 echo ROOT_EXECUTION_REFUSED

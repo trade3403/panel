@@ -183,7 +183,7 @@ jobs:
         run: |
           set -euo pipefail
           bash -n scripts/ci/linux-isolation.sh
-          bash scripts/ci/linux-isolation.sh "$RUNNER_TEMP/wardpanel-api" "$RUNNER_TEMP/wardpanel-linux-evidence"
+          bash scripts/ci/linux-isolation.sh "$RUNNER_TEMP/wardpanel-api" "$RUNNER_TEMP/wardpanel-linux-evidence" 2>&1 | tee "$RUNNER_TEMP/wardpanel-linux-evidence/isolation.log"
       - name: Archive Linux isolation evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
