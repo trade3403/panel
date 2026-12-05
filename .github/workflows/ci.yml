@@ -112,6 +112,19 @@ jobs:
         run: |
           npm run typecheck
           npm test
+      - name: Frontend restricted API policy and negative tests
+        run: |
+          set -euo pipefail
+          node scripts/frontend-policy.mjs
+          node --test tests/frontend-policy.test.mjs
+      - name: Collect installed dependency license texts
+        run: node scripts/license-evidence.mjs
+      - name: Archive installed license evidence
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: web-license-evidence
+          path: web/license-evidence/
+          if-no-files-found: error
       - name: Build frontend
         run: npm run build
       - name: Real Go and frontend HTTP integration
@@ -138,6 +151,7 @@ jobs:
           ui=$!
           trap 'kill "$api" "$ui" 2>/dev/null || true; wait "$api" "$ui" 2>/dev/null || true' EXIT
           curl --noproxy '*' -fsS --retry 10 --retry-connrefused --retry-delay 1 --max-time 3 http://127.0.0.1:4173/healthz
+          node scripts/check-preview-headers.mjs
           node tests/browser.mjs
           kill -TERM "$api"
           wait "$api"
@@ -216,6 +230,12 @@ jobs:
           test "$(go env GOVERSION)" = go1.27.4
           mkdir -p "$RUNNER_TEMP/wardpanel-scanners" "$RUNNER_TEMP/wardpanel-scan-evidence"
           bash scripts/ci/security-tools.sh "$RUNNER_TEMP/wardpanel-scanners" "$RUNNER_TEMP/wardpanel-scan-evidence"
+      - name: Workflow syntax and security policy
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/wardpanel-scanners/actionlint" -color
+          python3 scripts/ci/workflow-policy.py
+          echo WORKFLOW_POLICY_PASS
       - name: Secret detection (history and tracked working tree)
         run: |
           set -euo pipefail

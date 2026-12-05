@@ -1,0 +1,8 @@
+# A1 第七批：前端安全、CI 策略与许可证证据
+前批 CI 47462169128 四项全部成功。扫描日志与制品编号已登记于 A1-BATCH6 和 SECURITY-GATES。
+本批：
+- 基于现有 TypeScript 编译器 AST 检查 src 目录的危险 DOM API、动态执行、长期浏览器存储、额外网络 API、动态 import 及未审查 URL 属性，负向合成测试。此为当前狭窄项目策略，不做数据流分析，不能替代全面 JS/TS SAST；存在间接引用、计算字符串和第三方代码等覆盖限制。
+- 仅 Vite 构建预览配置 CSP、frame-ancestors、nosniff、referrer policy、权限策略与 no-store；保留 Ant Design 样式所需 style-src unsafe-inline，脚本不允许 inline 或 eval；不把该开发配置当作正式 TLS/认证/生产安全策略。实际 HTTP 响应头和既有 Chromium 流程同时测试。
+- actionlint 固定版本与归档 SHA256，配合仓库狭窄 CI 策略，限制固定 SHA action、read-only contents、官方 hosted runner、无 pull_request_target/workflow_run。策略是当前 YAML 结构约束而非通用工作流安全解析器；不宣称覆盖全部注入/供应链风险。
+- 读取实际安装 npm 依赖 package.json 与根目录 LICENSE/COPYING/COPYRIGHT/NOTICE 文件，按 SHA256 归档原文，记录可选未安装、缺失文本、版本和声明。生成库存不代表许可证合规批准；后续需核验缺失、真实 bundle 分发义务和 NOTICE。
+新增运行时依赖为零；actionlint 仅 CI，证据见第三方登记。结果待 CI。A0 完整竞品调用链、安全公告及实际分发许可审核仍 BLOCKED，未进入 A2 或生产部署。

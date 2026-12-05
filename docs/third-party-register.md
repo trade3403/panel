@@ -32,3 +32,5 @@ Run 47457830822 Web job 145475660483 的 88 个连续分段完整恢复，Git bl
 ## 第六批 CI 扫描工具登记
 
 仅 CI 使用、不随面板分发、不添加运行时 Go module。2026-12-05 GitHub release API 核验 Gitleaks v8.30.1 Linux x64 归档 SHA256 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb，MIT LICENSE blob 3c270b36c539ca8fbc4cc1017d3cbb7be1e44bbc；gosec v2.30.0 Linux amd64 归档 SHA256 3fcce2c4e802ff4169217874602a7df355e9a37bcb6ffaa34b08f3d5f336cdfb，Apache-2.0 LICENSE.txt blob 1756c7821626446859e1a11c54789a2b38ec79c6；govulncheck golang.org/x/vuln v1.10.0，pkg.go.dev 版本页及 GitHub tag LICENSE 已核验，BSD-3-Clause blob 2a7cf70da6e498df9c11ab6a5eaa2ddd7af34da4，Go 公共代理及 sumdb 校验。固定版本、固定 release archive digest，安装不执行任意远程 shell，不使用第三方扫描 Action。许可证全文已读取，工具传递依赖/签名和前端实际分发物全面审核仍未完成。
+
+第七批 CI 工具 actionlint v1.7.12：GitHub release API Linux amd64 tar.gz SHA256 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8；MIT LICENSE.txt 全文 blob 69292aedc9113498e83d72e48d38894f9a2a2eb6，仅 CI 使用，不随发行物分发。新增实际安装 npm 包 license/copyright/notice 文件库存和 SHA256 归档；缺失文本记录为待审查，未完成实际 bundle 对应归属及第三方传递依赖的完整人工许可审核。
