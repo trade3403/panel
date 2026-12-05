@@ -14,3 +14,7 @@
 首批运行时代码只使用 Go 标准库，没有第三方 Go module。工具链拟锁定 Go 1.27.4（官方 https://go.dev/doc/devel/release 2026-11-10 安全修复版）；具体下载与编译待 CI 验证。CI 使用 actions/checkout v4 commit 11d5960a326750d5838078e36cf38b85af677262 和 actions/setup-go v5 commit 40f1582b2485089dde7abd97c1529aa768e1baff（GitHub 标签解析，固定 SHA）。CI 工具的许可证及传递依赖仍待完整登记，不能视为发行组件审查完成。React/Ant Design/Vite 未引入，锁定版本和依赖许可待前端批次审查。
 
 MIT/BSD/Apache 复用需保留适用声明与 NOTICE；不改变第三方组件的原始许可。所有引入项需记录来源、版本、许可证、用途、依赖、审批与安全状态。待完成项阻止生产发布。
+
+## A1 第二批候选依赖
+
+React/react-dom 19.3.1、Ant Design 6.7.2、Vite 8.4.1、TypeScript 5.9.3、@types/react 与 @types/react-dom 19.3.0；直接版本固定，不代表传递依赖已锁定。Node 22.23.5（https://nodejs.org/en/blog/release/v22.23.5），setup-node v4 SHA 49933ea5288caeca8642d1e84afbd3f7d6820020，upload-artifact v4 SHA ea165f8d65b6e75b540449e92b4886f43607fa02。候选 npm 依赖从公共 registry 解析，禁用 lifecycle scripts；生成 lockfile、SPDX SBOM 与 npm audit 报告后再审核许可证、传递依赖和漏洞。当前环境无法连接 npm，不伪造锁文件；CI 产出候选锁文件，不自动写回仓库。完整许可证与安全审查仍为 BLOCKED，不能发行。
