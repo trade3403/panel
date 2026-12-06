@@ -2,6 +2,7 @@
 package authstore
 
 import (
+	sqlitedriver "github.com/ncruces/go-sqlite3/driver"
 	"sync"
 	"context"
 	"fmt"
@@ -409,4 +410,68 @@ func TestCheckpointProcessCAS(t *testing.T) {
 		t.Fatalf("process CAS invariant: %d %d %s %d %d %d %v",winners,losers,state,rev,locks,audits,err)
 	}
 	t.Log("SQLITE_CHECKPOINT_PROCESS_CAS_PASS winners=1 losers=3")
+}
+
+func TestCheckpointCommitResponseFailure(t *testing.T) {
+	for _, after := range []bool{false, true} {
+		t.Run(fmt.Sprint(after), func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "checkpoint.sqlite")
+			original, err := sql.Open("sqlite3", path)
+			if err != nil { t.Fatal(err) }
+			defer original.Close()
+			original.SetMaxOpenConns(1)
+			schema, err := os.ReadFile("checkpoint-fixture.sql")
+			if err != nil { t.Fatal(err) }
+			for _, q := range []string{"PRAGMA journal_mode=WAL","PRAGMA foreign_keys=ON","PRAGMA synchronous=FULL",string(schema),"INSERT INTO checkpoint(request_id) VALUES('fixture')","UPDATE checkpoint SET state='PRECHECK',revision=2","UPDATE checkpoint SET state='PREPARED',revision=3","UPDATE checkpoint SET state='APPLYING',revision=4","UPDATE checkpoint SET state='VERIFYING',revision=5"} {
+				if _, err := original.Exec(q); err != nil { t.Fatal(err) }
+			}
+			if err := original.Close(); err != nil { t.Fatal(err) }
+			base, err := (&sqlitedriver.SQLite{}).OpenConnector(path)
+			if err != nil { t.Fatal(err) }
+			fault := &commitFaultConnector{Connector:base,after:after}
+			db := sql.OpenDB(fault)
+			defer db.Close()
+			db.SetMaxOpenConns(1)
+			ctx,cancel := context.WithTimeout(context.Background(),20*time.Second)
+			defer cancel()
+			conn,err := db.Conn(ctx)
+			if err != nil { t.Fatal(err) }
+			defer conn.Close()
+			for _,q := range []string{"PRAGMA foreign_keys=ON","PRAGMA synchronous=FULL","PRAGMA busy_timeout=5000","BEGIN IMMEDIATE","UPDATE checkpoint SET state='COMMITTED',revision=6 WHERE state='VERIFYING' AND revision=5"} {
+				if _,err := conn.ExecContext(ctx,q); err!=nil { t.Fatal(err) }
+			}
+			if _,err := conn.ExecContext(ctx,"COMMIT"); err==nil || !fault.fired.Load() { t.Fatal("expected injected commit response failure") }
+			// Never acknowledge success from an error. Roll back if possible,
+			// otherwise discard the uncertain physical connection.
+			if _,err := conn.ExecContext(ctx,"ROLLBACK"); err!=nil { discard(conn) }
+			_ = conn.Close()
+			check,err := sql.Open("sqlite3",path)
+			if err!=nil { t.Fatal(err) }
+			defer check.Close()
+			check.SetMaxOpenConns(1)
+			verify := func(want string,revision,locks,audits int) {
+				t.Helper()
+				var state string
+				var rev,l,a int
+				err:=check.QueryRowContext(ctx,"SELECT state,revision,(SELECT count(*) FROM checkpoint_lock),(SELECT count(*) FROM checkpoint_audit) FROM checkpoint").Scan(&state,&rev,&l,&a)
+				if err!=nil || state!=want || rev!=revision || l!=locks || a!=audits { t.Fatalf("durable outcome: %s %d %d %d %v",state,rev,l,a,err) }
+			}
+			first:=int64(1)
+			if after { verify("COMMITTED",6,0,6);first=0 } else { verify("VERIFYING",5,1,5) }
+			retry,err:=db.Conn(ctx)
+			if err!=nil { t.Fatal(err) }
+			defer retry.Close()
+			for _,q:=range []string{"PRAGMA foreign_keys=ON","PRAGMA synchronous=FULL","PRAGMA busy_timeout=5000"} {
+				if _,err:=retry.ExecContext(ctx,q);err!=nil { t.Fatal(err) }
+			}
+			for _,want:=range []int64{first,0} {
+				res,err:=retry.ExecContext(ctx,"UPDATE checkpoint SET state='COMMITTED',revision=6 WHERE state='VERIFYING' AND revision=5")
+				if err!=nil { t.Fatal(err) }
+				n,err:=res.RowsAffected()
+				if err!=nil || n!=want { t.Fatalf("retry affected %d want %d: %v",n,want,err) }
+				verify("COMMITTED",6,0,6)
+			}
+			t.Log("SQLITE_CHECKPOINT_COMMIT_RESPONSE_PASS after=",after)
+		})
+	}
 }
