@@ -73,3 +73,153 @@ func TestCheckpointContract(t *testing.T) {
 	}
 	t.Log("SQLITE_CHECKPOINT_CONTRACT_PASS")
 }
+
+func TestCheckpointRollbackAndReopen(t *testing.T) {
+	for _, terminal := range []string{"ROLLED_BACK", "NEEDS_INTERVENTION"} {
+		t.Run(terminal, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "checkpoint.sqlite")
+			open := func() *sql.DB {
+				t.Helper()
+				db, err := sql.Open("sqlite3", path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				db.SetMaxOpenConns(1)
+				for _, q := range []string{"PRAGMA foreign_keys=ON", "PRAGMA journal_mode=WAL", "PRAGMA synchronous=FULL", "PRAGMA busy_timeout=5000"} {
+					if _, err := db.Exec(q); err != nil {
+						db.Close()
+						t.Fatal(err)
+					}
+				}
+				return db
+			}
+			db := open()
+			defer func() { _ = db.Close() }()
+			schema, err := os.ReadFile("checkpoint-fixture.sql")
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, q := range []string{string(schema), "INSERT INTO checkpoint(request_id) VALUES('fixture')", "UPDATE checkpoint SET state='ROLLING_BACK',revision=2"} {
+				if _, err := db.Exec(q); err != nil {
+					t.Fatal(err)
+				}
+			}
+			tx, err := db.Begin()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer tx.Rollback()
+			if _, err := tx.Exec("UPDATE checkpoint SET state=?,revision=3", terminal); err != nil {
+				t.Fatal(err)
+			}
+			if err := tx.Rollback(); err != nil {
+				t.Fatal(err)
+			}
+			if err := db.Close(); err != nil {
+				t.Fatal(err)
+			}
+			db = open()
+			check := func(want string, revision, locks, audits int) {
+				t.Helper()
+				var state string
+				var rev, lockCount, auditCount int
+				err := db.QueryRow("SELECT state,revision,(SELECT count(*) FROM checkpoint_lock),(SELECT count(*) FROM checkpoint_audit) FROM checkpoint").Scan(&state, &rev, &lockCount, &auditCount)
+				if err != nil || state != want || rev != revision || lockCount != locks || auditCount != audits {
+					t.Fatalf("unexpected durable state %s %d %d %d: %v", state, rev, lockCount, auditCount, err)
+				}
+			}
+			check("ROLLING_BACK", 2, 1, 2)
+			res, err := db.Exec("UPDATE checkpoint SET state=?,revision=3 WHERE state='ROLLING_BACK' AND revision=2", terminal)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if n, err := res.RowsAffected(); err != nil || n != 1 {
+				t.Fatalf("transition affected %d: %v", n, err)
+			}
+			if err := db.Close(); err != nil {
+				t.Fatal(err)
+			}
+			db = open()
+			locks := 1
+			if terminal == "ROLLED_BACK" {
+				locks = 0
+			}
+			check(terminal, 3, locks, 3)
+			if _, err := db.Exec("UPDATE checkpoint SET state='PRECHECK',revision=4"); err == nil {
+				t.Fatal("accepted terminal restart")
+			}
+			check(terminal, 3, locks, 3)
+			var integrity string
+			if err := db.QueryRow("PRAGMA integrity_check").Scan(&integrity); err != nil || integrity != "ok" {
+				t.Fatalf("integrity: %q %v", integrity, err)
+			}
+			t.Log("SQLITE_CHECKPOINT_REOPEN_PASS", terminal)
+		})
+	}
+}
+
+func TestCheckpointConcurrentCAS(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "checkpoint.sqlite")
+	db, err := sql.Open("sqlite3", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+	schema, err := os.ReadFile("checkpoint-fixture.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{"PRAGMA journal_mode=WAL", "PRAGMA foreign_keys=ON", string(schema), "INSERT INTO checkpoint(request_id) VALUES('fixture')"} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	type outcome struct {
+		n int64
+		err error
+	}
+	start := make(chan struct{})
+	results := make(chan outcome, 8)
+	for i := 0; i < 8; i++ {
+		go func() {
+			worker, err := sql.Open("sqlite3", path)
+			if err != nil {
+				results <- outcome{err: err}
+				return
+			}
+			defer worker.Close()
+			worker.SetMaxOpenConns(1)
+			for _, q := range []string{"PRAGMA foreign_keys=ON", "PRAGMA busy_timeout=10000", "PRAGMA synchronous=FULL"} {
+				if _, err := worker.Exec(q); err != nil {
+					results <- outcome{err: err}
+					return
+				}
+			}
+			<-start
+			res, err := worker.Exec("UPDATE checkpoint SET state='PRECHECK',revision=2 WHERE request_id='fixture' AND revision=1 AND state='AUTHORIZED'")
+			if err != nil {
+				results <- outcome{err: err}
+				return
+			}
+			n, err := res.RowsAffected()
+			results <- outcome{n: n, err: err}
+		}()
+	}
+	close(start)
+	var total int64
+	for i := 0; i < 8; i++ {
+		r := <-results
+		if r.err != nil || (r.n != 0 && r.n != 1) {
+			t.Errorf("CAS result: %d %v", r.n, r.err)
+		}
+		total += r.n
+	}
+	var revision, audits, locks int
+	var state string
+	err = db.QueryRow("SELECT state,revision,(SELECT count(*) FROM checkpoint_audit),(SELECT count(*) FROM checkpoint_lock) FROM checkpoint").Scan(&state, &revision, &audits, &locks)
+	if total != 1 || err != nil || state != "PRECHECK" || revision != 2 || audits != 2 || locks != 1 {
+		t.Fatalf("CAS invariant: winners=%d state=%s revision=%d audit=%d locks=%d err=%v", total, state, revision, audits, locks, err)
+	}
+	t.Log("SQLITE_CHECKPOINT_CAS_PASS winners=1 losers=7")
+}
