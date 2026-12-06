@@ -22,12 +22,13 @@ export GOPRIVATE= GONOPROXY= GONOSUMDB= GOINSECURE= GOVCS='*:off'
 export GOPATH="$work/gopath" GOMODCACHE="$work/modcache" GOCACHE="$work/buildcache"
 export CGO_ENABLED=0
 mkdir -p "$work/probe/internal"
-cp -R "$root/internal/authprotocol" "$root/internal/authstore" "$work/probe/internal/"
+cp -R "$root/internal/authprotocol" "$root/internal/authstate" "$root/internal/authstore" "$work/probe/internal/"
 cp "$root/scripts/ci/fixtures/sqlite-real-test.go.txt" "$work/probe/internal/authstore/real_driver_test.go"
-cp "$root/scripts/ci/fixtures/checkpoint-test.go.txt" "$work/probe/internal/authstore/checkpoint_test.go"
+cp "$root/scripts/ci/fixtures/checkpoint-test.go.txt" "$work/probe/internal/authstore/checkpoint_fixture_test.go"
 cp "$root/scripts/ci/fixtures/checkpoint-fixture.sql" "$work/probe/internal/authstore/checkpoint-fixture.sql"
 cp "$root/scripts/ci/fixtures/checkpoint-integrated.sql" "$work/probe/internal/authstore/checkpoint-integrated.sql"
 cp "$root/scripts/ci/fixtures/checkpoint-integrated-test.go.txt" "$work/probe/internal/authstore/checkpoint_integrated_test.go"
+cp "$root/scripts/ci/fixtures/checkpoint-adapter-test.go.txt" "$work/probe/internal/authstore/checkpoint_adapter_real_test.go"
 cp "$root/scripts/ci/fixtures/sqlite-expanded.sum" "$work/probe/go.sum"
 cd "$work/probe"
 go mod init github.com/trade3403/panel

@@ -1,0 +1,41 @@
+package authstore
+
+import (
+ "context"
+ "database/sql"
+ "os"
+ "path/filepath"
+ "testing"
+
+ "github.com/trade3403/panel/internal/authstate"
+)
+
+func TestCheckpointAdapterV2(t *testing.T) {
+ db,err:=sql.Open("sqlite3",filepath.Join(t.TempDir(),"adapter.sqlite"))
+ if err!=nil {t.Fatal(err)}
+ defer db.Close()
+ db.SetMaxOpenConns(1)
+ schema,err:=os.ReadFile("checkpoint-integrated.sql")
+ if err!=nil {t.Fatal(err)}
+ run:=func(q string,args ...any){t.Helper();if _,err:=db.Exec(q,args...);err!=nil{t.Fatal(err)}}
+ run("PRAGMA journal_mode=WAL")
+ run("PRAGMA foreign_keys=ON")
+ run(string(schema))
+ c:=sampleClaims()
+ run("INSERT INTO resources VALUES(?,?,1,1)",c.ResourceID,c.Subject)
+ run("INSERT INTO operations(request_id,resource_id,subject,generation,policy,action,digest) VALUES(?,?,?,1,1,?,?)",c.RequestID,c.ResourceID,c.Subject,c.Action,c.Digest)
+ s:=NewCheckpointStore(db)
+ ctx:=context.Background()
+ advance:=func(rev int64,from,to authstate.State,want bool,wantErr error){t.Helper();ok,err:=s.AdvanceFixture(ctx,c.RequestID,rev,from,to);if ok!=want||err!=wantErr{t.Fatalf("advance %s -> %s: %t %v",from,to,ok,err)}}
+ advance(1,authstate.Authorized,authstate.Precheck,true,nil)
+ advance(1,authstate.Authorized,authstate.Precheck,false,nil)
+ run("CREATE TEMP TRIGGER fail_adapter_audit BEFORE INSERT ON audit_outbox BEGIN SELECT RAISE(ABORT,'fixture audit failure'); END")
+ advance(2,authstate.Precheck,authstate.RollingBack,false,ErrUnavailable)
+ assertRealCounts(t,db,[4]int{1,0,1,2})
+ run("DROP TRIGGER fail_adapter_audit")
+ advance(2,authstate.Precheck,authstate.RollingBack,true,nil)
+ advance(3,authstate.RollingBack,authstate.RolledBack,true,nil)
+ assertRealCounts(t,db,[4]int{1,0,0,4})
+ advance(3,authstate.RollingBack,authstate.RolledBack,false,nil)
+ t.Log("SQLITE_CHECKPOINT_ADAPTER_V2_PASS")
+}
