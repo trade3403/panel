@@ -1,0 +1,49 @@
+package authstore
+
+import (
+ "context"
+ "database/sql"
+ "os"
+ "path/filepath"
+ "testing"
+
+ "github.com/trade3403/panel/internal/authstate"
+)
+
+func TestReservationV2Lifecycle(t *testing.T) {
+ db,err:=sql.Open("sqlite3",filepath.Join(t.TempDir(),"v2.sqlite"))
+ if err!=nil {t.Fatal(err)}
+ defer db.Close()
+ db.SetMaxOpenConns(1)
+ schema,err:=os.ReadFile("checkpoint-integrated.sql")
+ if err!=nil {t.Fatal(err)}
+ for _,q:=range []string{"PRAGMA journal_mode=WAL","PRAGMA foreign_keys=ON",string(schema)} {
+  if _,err:=db.Exec(q);err!=nil{t.Fatal(err)}
+ }
+ c:=sampleClaims()
+ if _,err:=db.Exec("INSERT INTO resources VALUES(?,?,1,1)",c.ResourceID,c.Subject);err!=nil{t.Fatal(err)}
+ s:=NewCheckpointStore(db)
+ ctx:=context.Background()
+ r,err:=s.ReserveFixtureV2(ctx,c)
+ if err!=nil||r!=(Result{Outcome:New,State:"AUTHORIZED"}){t.Fatalf("new: %+v %v",r,err)}
+ for i,edge:=range [][2]authstate.State{{authstate.Authorized,authstate.RollingBack},{authstate.RollingBack,authstate.RolledBack}}{
+  ok,err:=s.AdvanceFixture(ctx,c.RequestID,int64(i+1),edge[0],edge[1])
+  if err!=nil||!ok{t.Fatalf("advance: %t %v",ok,err)}
+ }
+ r,err=s.ReserveFixtureV2(ctx,c)
+ if err!=nil||r!=(Result{Outcome:Existing,State:"ROLLED_BACK"}){t.Fatalf("terminal retry: %+v %v",r,err)}
+ assertRealCounts(t,db,[4]int{1,1,0,3})
+ next:=c
+ next.RequestID="22222222222222222222222222222222"
+ if next.RequestID==c.RequestID{next.RequestID="33333333333333333333333333333333"}
+ r,err=s.ReserveFixtureV2(ctx,next)
+ if err!=nil||r.Outcome!=Denied{t.Fatalf("replay: %+v %v",r,err)}
+ next.Nonce="44444444444444444444444444444444"
+ if next.Nonce==c.Nonce{next.Nonce="55555555555555555555555555555555"}
+ r,err=s.ReserveFixtureV2(ctx,next)
+ if err!=nil||r.Outcome!=New{t.Fatalf("second: %+v %v",r,err)}
+ r,err=s.ReserveFixtureV2(ctx,c)
+ if err!=nil||r!=(Result{Outcome:Existing,State:"ROLLED_BACK"}){t.Fatalf("old terminal: %+v %v",r,err)}
+ assertRealCounts(t,db,[4]int{2,2,1,4})
+ t.Log("SQLITE_RESERVATION_V2_PASS")
+}

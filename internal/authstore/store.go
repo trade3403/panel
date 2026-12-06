@@ -61,6 +61,10 @@ func matchesSQLiteRevision(stored int64, claimed uint64) bool {
 }
 
 func checkConnection(ctx context.Context, conn *sql.Conn) error {
+	return checkConnectionVersion(ctx, conn, 1)
+}
+
+func checkConnectionVersion(ctx context.Context, conn *sql.Conn, expectedVersion int) error {
 	for _, query := range []string{"PRAGMA foreign_keys=ON", "PRAGMA synchronous=FULL", "PRAGMA busy_timeout=5000"} {
 		if _, err := conn.ExecContext(ctx, query); err != nil {
 			return ErrUnavailable
@@ -71,7 +75,7 @@ func checkConnection(ctx context.Context, conn *sql.Conn) error {
 	if conn.QueryRowContext(ctx, "PRAGMA foreign_keys").Scan(&fk) != nil || fk != 1 ||
 		conn.QueryRowContext(ctx, "PRAGMA synchronous").Scan(&syncMode) != nil || syncMode != 2 ||
 		conn.QueryRowContext(ctx, "PRAGMA busy_timeout").Scan(&timeout) != nil || timeout != 5000 ||
-		conn.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version) != nil || version != 1 ||
+		conn.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version) != nil || version != expectedVersion ||
 		conn.QueryRowContext(ctx, "PRAGMA journal_mode").Scan(&journal) != nil || journal != "wal" {
 		return ErrUnavailable
 	}
