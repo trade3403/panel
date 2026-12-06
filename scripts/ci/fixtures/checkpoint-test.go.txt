@@ -2,6 +2,7 @@
 package authstore
 
 import (
+	"sync"
 	"context"
 	"fmt"
 	"os/exec"
@@ -325,4 +326,87 @@ func TestCheckpointAbruptRecovery(t *testing.T) {
 			t.Log("SQLITE_CHECKPOINT_ABRUPT_PASS",mode)
 		})
 	}
+}
+
+func TestCheckpointProcessCASChild(t *testing.T) {
+	token := os.Getenv("WARDPANEL_CHECKPOINT_CAS_TOKEN")
+	if token == "" {
+		t.Skip("subprocess helper")
+	}
+	path := os.Getenv("WARDPANEL_CHECKPOINT_DB")
+	db, err := sql.Open("sqlite3", path)
+	if err != nil { t.Fatal(err) }
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+	for _, q := range []string{"PRAGMA foreign_keys=ON","PRAGMA synchronous=FULL","PRAGMA busy_timeout=10000"} {
+		if _, err := db.Exec(q); err != nil { t.Fatal(err) }
+	}
+	ctx,cancel := context.WithTimeout(context.Background(),25*time.Second)
+	defer cancel()
+	if err := os.WriteFile(path+".ready-"+token, []byte("ready"),0600); err != nil { t.Fatal(err) }
+	if err := waitFixtureFile(ctx,path+".start"); err != nil { t.Fatal(err) }
+	res,err := db.ExecContext(ctx,"UPDATE checkpoint SET state='PRECHECK',revision=2 WHERE request_id='fixture' AND state='AUTHORIZED' AND revision=1")
+	if err != nil { t.Fatal(err) }
+	n,err := res.RowsAffected()
+	if err != nil || (n!=0 && n!=1) { t.Fatalf("CAS: %d %v",n,err) }
+	fmt.Println("CHECKPOINT_PROCESS_CAS",n)
+}
+
+func TestCheckpointProcessCAS(t *testing.T) {
+	path := filepath.Join(t.TempDir(),"checkpoint.sqlite")
+	db,err := sql.Open("sqlite3",path)
+	if err != nil { t.Fatal(err) }
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+	schema,err := os.ReadFile("checkpoint-fixture.sql")
+	if err != nil { t.Fatal(err) }
+	for _,q := range []string{"PRAGMA journal_mode=WAL","PRAGMA foreign_keys=ON",string(schema),"INSERT INTO checkpoint(request_id) VALUES('fixture')"} {
+		if _,err := db.Exec(q); err != nil { t.Fatal(err) }
+	}
+	if err := db.Close(); err != nil { t.Fatal(err) }
+	exe,err := os.Executable()
+	if err != nil { t.Fatal(err) }
+	ctx,cancel := context.WithTimeout(context.Background(),30*time.Second)
+	var wg sync.WaitGroup
+	defer func(){cancel();wg.Wait()}()
+	type result struct { output []byte; err error }
+	results := make(chan result,4)
+	for i:=0;i<4;i++ {
+		token := fmt.Sprint(i)
+		wg.Add(1)
+		go func(token string){
+			defer wg.Done()
+			cmd:=exec.CommandContext(ctx,exe,"-test.run=^TestCheckpointProcessCASChild$","-test.v")
+			cmd.Env=append(os.Environ(),"WARDPANEL_CHECKPOINT_CAS_TOKEN="+token,"WARDPANEL_CHECKPOINT_DB="+path)
+			out,err:=cmd.CombinedOutput()
+			results<-result{out,err}
+		}(token)
+	}
+	for i:=0;i<4;i++ {
+		if err:=waitFixtureFile(ctx,path+".ready-"+fmt.Sprint(i));err!=nil { t.Fatal(err) }
+	}
+	if err:=os.WriteFile(path+".start",[]byte("start"),0600);err!=nil { t.Fatal(err) }
+	winners,losers:=0,0
+	for i:=0;i<4;i++ {
+		r:=<-results
+		if r.err!=nil { t.Fatalf("child: %v %s",r.err,r.output) }
+		matches:=0
+		for _,line:=range strings.Split(string(r.output),"\n") {
+			switch line {
+			case "CHECKPOINT_PROCESS_CAS 1": winners++;matches++
+			case "CHECKPOINT_PROCESS_CAS 0": losers++;matches++
+			}
+		}
+		if matches!=1 { t.Fatalf("invalid child result: %s",r.output) }
+	}
+	check,err:=sql.Open("sqlite3",path)
+	if err!=nil { t.Fatal(err) }
+	defer check.Close()
+	var state string
+	var rev,locks,audits int
+	err=check.QueryRow("SELECT state,revision,(SELECT count(*) FROM checkpoint_lock),(SELECT count(*) FROM checkpoint_audit) FROM checkpoint").Scan(&state,&rev,&locks,&audits)
+	if err!=nil || winners!=1 || losers!=3 || state!="PRECHECK" || rev!=2 || locks!=1 || audits!=2 {
+		t.Fatalf("process CAS invariant: %d %d %s %d %d %d %v",winners,losers,state,rev,locks,audits,err)
+	}
+	t.Log("SQLITE_CHECKPOINT_PROCESS_CAS_PASS winners=1 losers=3")
 }
