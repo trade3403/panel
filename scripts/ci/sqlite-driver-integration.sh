@@ -22,7 +22,7 @@ export GOPRIVATE= GONOPROXY= GONOSUMDB= GOINSECURE= GOVCS='*:off'
 export GOPATH="$work/gopath" GOMODCACHE="$work/modcache" GOCACHE="$work/buildcache"
 export CGO_ENABLED=0
 mkdir -p "$work/probe/internal"
-cp -R "$root/internal/authprotocol" "$root/internal/authstate" "$root/internal/authstore" "$work/probe/internal/"
+cp -R "$root/internal/authgate" "$root/internal/authprotocol" "$root/internal/authstate" "$root/internal/authstore" "$work/probe/internal/"
 cp "$root/scripts/ci/fixtures/sqlite-real-test.go.txt" "$work/probe/internal/authstore/real_driver_test.go"
 cp "$root/scripts/ci/fixtures/checkpoint-test.go.txt" "$work/probe/internal/authstore/checkpoint_fixture_test.go"
 cp "$root/scripts/ci/fixtures/checkpoint-fixture.sql" "$work/probe/internal/authstore/checkpoint-fixture.sql"
@@ -30,6 +30,8 @@ cp "$root/scripts/ci/fixtures/checkpoint-integrated.sql" "$work/probe/internal/a
 cp "$root/scripts/ci/fixtures/checkpoint-integrated-test.go.txt" "$work/probe/internal/authstore/checkpoint_integrated_test.go"
 cp "$root/scripts/ci/fixtures/checkpoint-adapter-test.go.txt" "$work/probe/internal/authstore/checkpoint_adapter_real_test.go"
 cp "$root/scripts/ci/fixtures/reservation-v2-test.go.txt" "$work/probe/internal/authstore/reservation_v2_real_test.go"
+cp "$root/scripts/ci/fixtures/signed-lifecycle-test.go.txt" "$work/probe/internal/authgate/signed_lifecycle_test.go"
+cp "$root/scripts/ci/fixtures/checkpoint-integrated.sql" "$work/probe/internal/authgate/checkpoint-integrated.sql"
 cp "$root/scripts/ci/fixtures/sqlite-expanded.sum" "$work/probe/go.sum"
 cd "$work/probe"
 go mod init github.com/trade3403/panel
@@ -77,7 +79,7 @@ if actual != expected:
 PY
 printf '%s\n' 'SQLITE_LOCKED_GRAPH_PASS'
 python3 "$root/scripts/ci/sqlite-driver-inventory.py" "$evidence" "$GOMODCACHE"
-go list -mod=readonly -deps -test -f '{{if .Module}}{{.Module.Path}}@{{.Module.Version}}{{end}}' ./internal/authstore | sort -u > "$evidence/linked-test-modules.txt"
+go list -mod=readonly -deps -test -f '{{if .Module}}{{.Module.Path}}@{{.Module.Version}}{{end}}' ./internal/authstore ./internal/authgate | sort -u > "$evidence/linked-test-modules.txt"
 # Only original reviewed modules may contribute packages to this run.
 # Additional graph-only modules are inventoried, not implicitly approved.
 python3 - "$root/scripts/ci/fixtures/sqlite-candidate.sum" "$evidence/linked-test-modules.txt" <<'PY'
@@ -94,7 +96,7 @@ if extra:
     raise SystemExit("additional linked modules require review: " + ", ".join(extra))
 PY
 cp go.mod go.sum "$evidence/"
-go test -mod=readonly -count=1 -timeout=3m -v ./internal/authstore | tee "$evidence/integration.log"
+go test -mod=readonly -count=1 -timeout=3m -v ./internal/authstore ./internal/authgate | tee "$evidence/integration.log"
 cmp go.mod "$evidence/go.mod"
 python3 "$root/scripts/ci/sqlite-expanded-lock.py" "$root/scripts/ci/fixtures/sqlite-expanded.sum" "$evidence/download.json" go.sum
 printf '%s\n' 'SQLITE_GO_INTEGRATION_PASS'
