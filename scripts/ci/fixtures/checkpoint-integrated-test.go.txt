@@ -1,0 +1,53 @@
+package authstore
+
+import (
+ "database/sql"
+ "os"
+ "path/filepath"
+ "testing"
+)
+
+func TestIntegratedReservationCheckpoint(t *testing.T) {
+ db,err:=sql.Open("sqlite3",filepath.Join(t.TempDir(),"integrated.sqlite"))
+ if err!=nil {t.Fatal(err)}
+ defer db.Close()
+ db.SetMaxOpenConns(1)
+ schema,err:=os.ReadFile("checkpoint-integrated.sql")
+ if err!=nil {t.Fatal(err)}
+ run:=func(q string,args ...any){t.Helper();if _,err:=db.Exec(q,args...);err!=nil {t.Fatal(err)}}
+ run("PRAGMA foreign_keys=ON")
+ run("PRAGMA journal_mode=WAL")
+ run("PRAGMA synchronous=FULL")
+ run(string(schema))
+ c:=sampleClaims()
+ run("INSERT INTO resources VALUES(?,?,1,1)",c.ResourceID,c.Subject)
+ reserve:=func(id string,nonce string) error {
+  tx,err:=db.Begin()
+  if err!=nil{return err}
+  defer tx.Rollback()
+  if _,err=tx.Exec("INSERT INTO operations(request_id,resource_id,subject,generation,policy,action,digest) VALUES(?,?,?,1,1,?,?)",id,c.ResourceID,c.Subject,c.Action,c.Digest);err!=nil{return err}
+  if _,err=tx.Exec("INSERT INTO nonce_ledger VALUES(?,?,?,?)",c.Issuer,c.KeyID,nonce,id);err!=nil{return err}
+  return tx.Commit()
+ }
+ if err:=reserve(c.RequestID,c.Nonce);err!=nil{t.Fatal(err)}
+ second:="22222222222222222222222222222222"
+ if second==c.RequestID{second="33333333333333333333333333333333"}
+ nextNonce:="44444444444444444444444444444444"
+ if nextNonce==c.Nonce{nextNonce="55555555555555555555555555555555"}
+ if err:=reserve(second,nextNonce);err==nil{t.Fatal("competing reservation accepted")}
+ assertRealCounts(t,db,[4]int{1,1,1,1})
+ run("UPDATE operations SET state='ROLLING_BACK',revision=2 WHERE request_id=?",c.RequestID)
+ if _,err:=db.Exec("UPDATE operations SET subject=?,state='ROLLED_BACK',revision=3 WHERE request_id=?", "ffffffffffffffffffffffffffffffff",c.RequestID);err==nil{t.Fatal("immutable binding changed")}
+ run("UPDATE operations SET state='ROLLED_BACK',revision=3 WHERE request_id=?",c.RequestID)
+ assertRealCounts(t,db,[4]int{1,1,0,3})
+ if err:=reserve(second,c.Nonce);err==nil{t.Fatal("old nonce reused after release")}
+ assertRealCounts(t,db,[4]int{1,1,0,3})
+ if err:=reserve(second,nextNonce);err!=nil{t.Fatal(err)}
+ assertRealCounts(t,db,[4]int{2,2,1,4})
+ run("UPDATE operations SET state='ROLLING_BACK',revision=2 WHERE request_id=?",second)
+ run("UPDATE operations SET state='NEEDS_INTERVENTION',revision=3 WHERE request_id=?",second)
+ assertRealCounts(t,db,[4]int{2,2,1,6})
+ var owner string
+ if err:=db.QueryRow("SELECT request_id FROM resource_locks").Scan(&owner);err!=nil||owner!=second{t.Fatalf("lock owner %q %v",owner,err)}
+ t.Log("SQLITE_INTEGRATED_CHECKPOINT_PASS")
+}
