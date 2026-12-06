@@ -2,6 +2,11 @@
 package authstore
 
 import (
+	"context"
+	"fmt"
+	"os/exec"
+	"strings"
+	"time"
 	"database/sql"
 	"os"
 	"path/filepath"
@@ -222,4 +227,102 @@ func TestCheckpointConcurrentCAS(t *testing.T) {
 		t.Fatalf("CAS invariant: winners=%d state=%s revision=%d audit=%d locks=%d err=%v", total, state, revision, audits, locks, err)
 	}
 	t.Log("SQLITE_CHECKPOINT_CAS_PASS winners=1 losers=7")
+}
+
+func TestCheckpointAbruptChild(t *testing.T) {
+	mode := os.Getenv("WARDPANEL_CHECKPOINT_EXIT_MODE")
+	if mode == "" {
+		t.Skip("subprocess helper")
+	}
+	if mode != "before" && mode != "after" {
+		t.Fatal("invalid fixture mode")
+	}
+	db, err := sql.Open("sqlite3", os.Getenv("WARDPANEL_CHECKPOINT_DB"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	db.SetMaxOpenConns(1)
+	for _, q := range []string{"PRAGMA foreign_keys=ON", "PRAGMA synchronous=FULL", "PRAGMA busy_timeout=5000", "BEGIN IMMEDIATE", "UPDATE checkpoint SET state='COMMITTED',revision=6 WHERE state='VERIFYING' AND revision=5"} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var state string
+	var rev, locks, audits int
+	if err := db.QueryRow("SELECT state,revision,(SELECT count(*) FROM checkpoint_lock),(SELECT count(*) FROM checkpoint_audit) FROM checkpoint").Scan(&state,&rev,&locks,&audits); err != nil || state != "COMMITTED" || rev != 6 || locks != 0 || audits != 6 {
+		t.Fatalf("pending checkpoint: %s %d %d %d %v",state,rev,locks,audits,err)
+	}
+	if mode == "after" {
+		if _, err := db.Exec("COMMIT"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fmt.Println("CHECKPOINT_EXIT_BOUNDARY", mode)
+	os.Exit(74)
+}
+
+func TestCheckpointAbruptRecovery(t *testing.T) {
+	for _, mode := range []string{"before","after"} {
+		t.Run(mode,func(t *testing.T) {
+			path := filepath.Join(t.TempDir(),"checkpoint.sqlite")
+			db,err := sql.Open("sqlite3",path)
+			if err != nil { t.Fatal(err) }
+			defer db.Close()
+			db.SetMaxOpenConns(1)
+			schema,err := os.ReadFile("checkpoint-fixture.sql")
+			if err != nil { t.Fatal(err) }
+			for _,q := range []string{"PRAGMA journal_mode=WAL","PRAGMA foreign_keys=ON","PRAGMA synchronous=FULL",string(schema),"INSERT INTO checkpoint(request_id) VALUES('fixture')","UPDATE checkpoint SET state='PRECHECK',revision=2","UPDATE checkpoint SET state='PREPARED',revision=3","UPDATE checkpoint SET state='APPLYING',revision=4","UPDATE checkpoint SET state='VERIFYING',revision=5"} {
+				if _,err := db.Exec(q); err != nil { t.Fatal(err) }
+			}
+			if err := db.Close(); err != nil { t.Fatal(err) }
+			exe,err := os.Executable()
+			if err != nil { t.Fatal(err) }
+			ctx,cancel := context.WithTimeout(context.Background(),30*time.Second)
+			defer cancel()
+			cmd := exec.CommandContext(ctx,exe,"-test.run=^TestCheckpointAbruptChild$","-test.v")
+			cmd.Env = append(os.Environ(),"WARDPANEL_CHECKPOINT_EXIT_MODE="+mode,"WARDPANEL_CHECKPOINT_DB="+path)
+			out,err := cmd.CombinedOutput()
+			exitErr,ok := err.(*exec.ExitError)
+			if ctx.Err()!=nil || !ok || exitErr.ExitCode()!=74 || !strings.Contains(string(out),"CHECKPOINT_EXIT_BOUNDARY "+mode) {
+				t.Fatalf("unexpected child result: %v %s",err,out)
+			}
+			reopened,err := sql.Open("sqlite3",path)
+			if err != nil { t.Fatal(err) }
+			defer reopened.Close()
+			reopened.SetMaxOpenConns(1)
+			for _,q := range []string{"PRAGMA foreign_keys=ON","PRAGMA synchronous=FULL"} {
+				if _,err := reopened.Exec(q); err != nil { t.Fatal(err) }
+			}
+			check := func(want string, revision,locks,audits int) {
+				t.Helper()
+				var state string
+				var rev,l,a int
+				err := reopened.QueryRow("SELECT state,revision,(SELECT count(*) FROM checkpoint_lock),(SELECT count(*) FROM checkpoint_audit) FROM checkpoint").Scan(&state,&rev,&l,&a)
+				if err != nil || state!=want || rev!=revision || l!=locks || a!=audits {
+					t.Fatalf("durable checkpoint: %s %d %d %d %v",state,rev,l,a,err)
+				}
+			}
+			want := int64(0)
+			if mode=="before" {
+				check("VERIFYING",5,1,5)
+				want=1
+			} else {
+				check("COMMITTED",6,0,6)
+			}
+			for _,expected := range []int64{want,0} {
+				res,err := reopened.Exec("UPDATE checkpoint SET state='COMMITTED',revision=6 WHERE state='VERIFYING' AND revision=5")
+				if err != nil { t.Fatal(err) }
+				n,err := res.RowsAffected()
+				if err != nil || n!=expected { t.Fatalf("retry CAS: %d %v",n,err) }
+				check("COMMITTED",6,0,6)
+			}
+			var integrity string
+			if err:=reopened.QueryRow("PRAGMA integrity_check").Scan(&integrity); err!=nil || integrity!="ok" { t.Fatalf("integrity: %q %v",integrity,err) }
+			rows,err:=reopened.Query("PRAGMA foreign_key_check")
+			if err!=nil { t.Fatal(err) }
+			defer rows.Close()
+			if rows.Next() || rows.Err()!=nil { t.Fatal("foreign key check failed") }
+			t.Log("SQLITE_CHECKPOINT_ABRUPT_PASS",mode)
+		})
+	}
 }
