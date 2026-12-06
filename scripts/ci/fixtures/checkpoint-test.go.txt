@@ -1,0 +1,75 @@
+// Isolated integration fixture: copied only into the pinned driver test module.
+package authstore
+
+import (
+	"database/sql"
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func TestCheckpointContract(t *testing.T) {
+	db, err := sql.Open("sqlite3", filepath.Join(t.TempDir(), "checkpoint.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+	run := func(query string, args ...any) {
+		t.Helper()
+		if _, err := db.Exec(query, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run("PRAGMA foreign_keys=ON")
+	run("PRAGMA journal_mode=WAL")
+	run("PRAGMA synchronous=FULL")
+	schema, err := os.ReadFile("checkpoint-fixture.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	run(string(schema))
+	run("INSERT INTO checkpoint(request_id) VALUES('fixture')")
+	check := func(state string, revision, locks, audits int) {
+		t.Helper()
+		var got string
+		var rev, lockCount, auditCount int
+		err := db.QueryRow("SELECT state,revision,(SELECT count(*) FROM checkpoint_lock),(SELECT count(*) FROM checkpoint_audit) FROM checkpoint").Scan(&got, &rev, &lockCount, &auditCount)
+		if err != nil || got != state || rev != revision || lockCount != locks || auditCount != audits {
+			t.Fatalf("checkpoint mismatch: %s %d %d %d %v", got, rev, lockCount, auditCount, err)
+		}
+	}
+	advance := func(from, to string, rev int, want int64) {
+		t.Helper()
+		res, err := db.Exec("UPDATE checkpoint SET state=?,revision=revision+1 WHERE request_id='fixture' AND state=? AND revision=?", to, from, rev)
+		if err != nil {
+			t.Fatal(err)
+		}
+		n, err := res.RowsAffected()
+		if err != nil || n != want {
+			t.Fatalf("CAS affected %d, expected %d: %v", n, want, err)
+		}
+	}
+	check("AUTHORIZED", 1, 1, 1)
+	if _, err := db.Exec("UPDATE checkpoint SET state='COMMITTED',revision=2"); err == nil {
+		t.Fatal("accepted skipped checkpoint")
+	}
+	advance("AUTHORIZED", "PRECHECK", 1, 1)
+	advance("AUTHORIZED", "PRECHECK", 1, 0)
+	check("PRECHECK", 2, 1, 2)
+	run("CREATE TEMP TRIGGER fail_audit BEFORE INSERT ON checkpoint_audit BEGIN SELECT RAISE(ABORT,'fixture audit failure'); END")
+	if _, err := db.Exec("UPDATE checkpoint SET state='PREPARED',revision=3"); err == nil {
+		t.Fatal("accepted failed audit")
+	}
+	check("PRECHECK", 2, 1, 2)
+	run("DROP TRIGGER fail_audit")
+	advance("PRECHECK", "PREPARED", 2, 1)
+	advance("PREPARED", "APPLYING", 3, 1)
+	advance("APPLYING", "VERIFYING", 4, 1)
+	advance("VERIFYING", "COMMITTED", 5, 1)
+	check("COMMITTED", 6, 0, 6)
+	if _, err := db.Exec("UPDATE checkpoint SET state='ROLLING_BACK',revision=7"); err == nil {
+		t.Fatal("accepted terminal transition")
+	}
+	t.Log("SQLITE_CHECKPOINT_CONTRACT_PASS")
+}

@@ -24,6 +24,8 @@ export CGO_ENABLED=0
 mkdir -p "$work/probe/internal"
 cp -R "$root/internal/authprotocol" "$root/internal/authstore" "$work/probe/internal/"
 cp "$root/scripts/ci/fixtures/sqlite-real-test.go.txt" "$work/probe/internal/authstore/real_driver_test.go"
+cp "$root/scripts/ci/fixtures/checkpoint-test.go.txt" "$work/probe/internal/authstore/checkpoint_test.go"
+cp "$root/scripts/ci/fixtures/checkpoint-fixture.sql" "$work/probe/internal/authstore/checkpoint-fixture.sql"
 cp "$root/scripts/ci/fixtures/sqlite-expanded.sum" "$work/probe/go.sum"
 cd "$work/probe"
 go mod init github.com/trade3403/panel
