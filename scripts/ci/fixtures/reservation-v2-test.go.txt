@@ -1,6 +1,9 @@
 package authstore
 
 import (
+ "fmt"
+ "time"
+ sqlitedriver "github.com/ncruces/go-sqlite3/driver"
  "context"
  "database/sql"
  "os"
@@ -46,4 +49,112 @@ func TestReservationV2Lifecycle(t *testing.T) {
  if err!=nil||r!=(Result{Outcome:Existing,State:"ROLLED_BACK"}){t.Fatalf("old terminal: %+v %v",r,err)}
  assertRealCounts(t,db,[4]int{2,2,1,4})
  t.Log("SQLITE_RESERVATION_V2_PASS")
+}
+
+func initV2RecoveryDB(t *testing.T) (*sql.DB,string) {
+ t.Helper()
+ path:=filepath.Join(t.TempDir(),"recovery.sqlite")
+ db,err:=sql.Open("sqlite3",path)
+ if err!=nil{t.Fatal(err)}
+ t.Cleanup(func(){_ = db.Close()})
+ db.SetMaxOpenConns(1)
+ schema,err:=os.ReadFile("checkpoint-integrated.sql")
+ if err!=nil{t.Fatal(err)}
+ for _,q:=range []string{"PRAGMA journal_mode=WAL","PRAGMA foreign_keys=ON","PRAGMA synchronous=FULL",string(schema)} {
+  if _,err:=db.Exec(q);err!=nil{t.Fatal(err)}
+ }
+ c:=sampleClaims()
+ if _,err:=db.Exec("INSERT INTO resources VALUES(?,?,1,1)",c.ResourceID,c.Subject);err!=nil{t.Fatal(err)}
+ return db,path
+}
+
+func TestV2AdapterCommitFault(t *testing.T) {
+ for _,after:=range []bool{false,true}{
+  t.Run(fmt.Sprint(after),func(t *testing.T){
+   check,path:=initV2RecoveryDB(t)
+   base,err:=(&sqlitedriver.SQLite{}).OpenConnector(path)
+   if err!=nil{t.Fatal(err)}
+   fault:=&commitFaultConnector{Connector:base,after:after}
+   db:=sql.OpenDB(fault)
+   defer db.Close()
+   db.SetMaxOpenConns(1)
+   ctx,cancel:=context.WithTimeout(context.Background(),20*time.Second)
+   defer cancel()
+   s:=NewCheckpointStore(db)
+   c:=sampleClaims()
+   r,err:=s.ReserveFixtureV2(ctx,c)
+   if err!=ErrUnavailable||r!=(Result{Outcome:Unavailable})||!fault.fired.Load(){t.Fatalf("reservation fault: %+v %v",r,err)}
+   want:=New
+   if after{assertRealCounts(t,check,[4]int{1,1,1,1});want=Existing}else{assertRealCounts(t,check,[4]int{})}
+   r,err=s.ReserveFixtureV2(ctx,c)
+   if err!=nil||r!=(Result{Outcome:want,State:"AUTHORIZED"}){t.Fatalf("reservation retry: %+v %v",r,err)}
+   assertRealCounts(t,check,[4]int{1,1,1,1})
+   if ok,err:=s.AdvanceFixture(ctx,c.RequestID,1,authstate.Authorized,authstate.RollingBack);!ok||err!=nil{t.Fatalf("rollback intent: %t %v",ok,err)}
+   fault.fired.Store(false)
+   ok,err:=s.AdvanceFixture(ctx,c.RequestID,2,authstate.RollingBack,authstate.RolledBack)
+   if ok||err!=ErrUnavailable||!fault.fired.Load(){t.Fatalf("checkpoint fault: %t %v",ok,err)}
+   expected:=!after
+   if after{assertRealCounts(t,check,[4]int{1,1,0,3})}else{assertRealCounts(t,check,[4]int{1,1,1,2})}
+   ok,err=s.AdvanceFixture(ctx,c.RequestID,2,authstate.RollingBack,authstate.RolledBack)
+   if ok!=expected||err!=nil{t.Fatalf("checkpoint retry: %t %v",ok,err)}
+   r,err=s.ReserveFixtureV2(ctx,c)
+   if err!=nil||r!=(Result{Outcome:Existing,State:"ROLLED_BACK"}){t.Fatalf("reconcile: %+v %v",r,err)}
+   assertRealCounts(t,check,[4]int{1,1,0,3})
+   t.Log("SQLITE_V2_ADAPTER_COMMIT_FAULT_PASS after=",after)
+  })
+ }
+}
+
+func TestV2AdapterConcurrentReservation(t *testing.T) {
+ check,path:=initV2RecoveryDB(t)
+ db,err:=sql.Open("sqlite3",path)
+ if err!=nil{t.Fatal(err)}
+ defer db.Close()
+ db.SetMaxOpenConns(8)
+ ctx,cancel:=context.WithTimeout(context.Background(),30*time.Second)
+ defer cancel()
+ s:=NewCheckpointStore(db)
+ c:=sampleClaims()
+ type answer struct{result Result;err error}
+ start:=make(chan struct{})
+ answers:=make(chan answer,8)
+ for i:=0;i<8;i++{
+  go func(){
+   <-start
+   r,err:=s.ReserveFixtureV2(ctx,c)
+   answers<-answer{r,err}
+  }()
+ }
+ close(start)
+ counts:=map[Outcome]int{}
+ for i:=0;i<8;i++{
+  a:=<-answers
+  if a.err!=nil||a.result.State!="AUTHORIZED"{t.Errorf("reservation: %+v %v",a.result,a.err)}
+  counts[a.result.Outcome]++
+ }
+ if counts[New]!=1||counts[Existing]!=7{t.Fatal(counts)}
+ assertRealCounts(t,check,[4]int{1,1,1,1})
+ edges:=make(chan answer,8)
+ start=make(chan struct{})
+ for i:=0;i<8;i++{
+  go func(){
+   <-start
+   ok,err:=s.AdvanceFixture(ctx,c.RequestID,1,authstate.Authorized,authstate.Precheck)
+   r:=Result{Outcome:Denied}
+   if ok{r.Outcome=New}
+   edges<-answer{r,err}
+  }()
+ }
+ close(start)
+ counts=map[Outcome]int{}
+ for i:=0;i<8;i++{
+  a:=<-edges
+  if a.err!=nil{t.Errorf("checkpoint: %v",a.err)}
+  counts[a.result.Outcome]++
+ }
+ if counts[New]!=1||counts[Denied]!=7{t.Fatal(counts)}
+ assertRealCounts(t,check,[4]int{1,1,1,2})
+ r,err:=s.ReserveFixtureV2(ctx,c)
+ if err!=nil||r!=(Result{Outcome:Existing,State:"PRECHECK"}){t.Fatalf("reconcile: %+v %v",r,err)}
+ t.Log("SQLITE_V2_ADAPTER_CONCURRENCY_PASS")
 }
