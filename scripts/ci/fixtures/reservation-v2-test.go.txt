@@ -158,3 +158,49 @@ func TestV2AdapterConcurrentReservation(t *testing.T) {
  if err!=nil||r!=(Result{Outcome:Existing,State:"PRECHECK"}){t.Fatalf("reconcile: %+v %v",r,err)}
  t.Log("SQLITE_V2_ADAPTER_CONCURRENCY_PASS")
 }
+
+func TestV2SecurityBoundaries(t *testing.T) {
+ ctx:=context.Background()
+ t.Run("binding",func(t *testing.T){
+  db,_:=initV2RecoveryDB(t)
+  s:=NewCheckpointStore(db)
+  c:=sampleClaims()
+  if r,err:=s.ReserveFixtureV2(ctx,c);err!=nil||r.Outcome!=New{t.Fatalf("reserve: %+v %v",r,err)}
+  changed:=c
+  changed.Digest="ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+  if changed.Digest==c.Digest{changed.Digest="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}
+  if r,err:=s.ReserveFixtureV2(ctx,changed);err!=nil||r.Outcome!=Denied{t.Fatalf("changed digest: %+v %v",r,err)}
+  changed=c
+  changed.Generation++
+  if r,err:=s.ReserveFixtureV2(ctx,changed);err!=nil||r.Outcome!=Denied{t.Fatalf("generation: %+v %v",r,err)}
+  changed=c
+  changed.Policy++
+  if r,err:=s.ReserveFixtureV2(ctx,changed);err!=nil||r.Outcome!=Denied{t.Fatalf("policy: %+v %v",r,err)}
+  assertRealCounts(t,db,[4]int{1,1,1,1})
+ })
+ t.Run("version",func(t *testing.T){
+  v1,_:=initRealDB(t)
+  c:=sampleClaims()
+  if r,err:=NewCheckpointStore(v1).ReserveFixtureV2(ctx,c);err!=ErrUnavailable||r.Outcome!=Unavailable{t.Fatalf("V2 on V1: %+v %v",r,err)}
+  if ok,err:=NewCheckpointStore(v1).AdvanceFixture(ctx,c.RequestID,1,authstate.Authorized,authstate.Precheck);ok||err!=ErrUnavailable{t.Fatalf("advance on V1: %t %v",ok,err)}
+  assertRealCounts(t,v1,[4]int{})
+  v2,_:=initV2RecoveryDB(t)
+  if r,err:=NewStore(v2).ReserveVerified(ctx,c);err!=ErrUnavailable||r.Outcome!=Unavailable{t.Fatalf("V1 on V2: %+v %v",r,err)}
+  assertRealCounts(t,v2,[4]int{})
+ })
+ for _,damage:=range []string{"DELETE FROM audit_outbox","DELETE FROM resource_locks"}{
+  t.Run(damage,func(t *testing.T){
+   db,_:=initV2RecoveryDB(t)
+   s:=NewCheckpointStore(db)
+   c:=sampleClaims()
+   if r,err:=s.ReserveFixtureV2(ctx,c);err!=nil||r.Outcome!=New{t.Fatalf("reserve: %+v %v",r,err)}
+   if _,err:=db.Exec(damage);err!=nil{t.Fatal(err)}
+   if r,err:=s.ReserveFixtureV2(ctx,c);err!=ErrUnavailable||r.Outcome!=Unavailable{t.Fatalf("corruption not rejected: %+v %v",r,err)}
+   if ok,err:=s.AdvanceFixture(ctx,c.RequestID,1,authstate.Authorized,authstate.Precheck);ok||err!=ErrUnavailable{t.Fatalf("corrupt advance: %t %v",ok,err)}
+   var state string
+   var revision int
+   if err:=db.QueryRow("SELECT state,revision FROM operations WHERE request_id=?",c.RequestID).Scan(&state,&revision);err!=nil||state!="AUTHORIZED"||revision!=1{t.Fatalf("corrupt state changed: %s %d %v",state,revision,err)}
+  })
+ }
+ t.Log("SQLITE_V2_SECURITY_BOUNDARIES_PASS")
+}

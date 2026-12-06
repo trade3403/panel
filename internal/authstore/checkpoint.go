@@ -63,6 +63,19 @@ func (s *CheckpointStore) AdvanceFixture(ctx context.Context, id string, revisio
 			}
 		}
 	}()
+	// Validate the prior checkpoint audit before allowing any transition.
+	var prior string
+	err = conn.QueryRowContext(ctx, "SELECT state FROM operations WHERE request_id=? AND revision=? AND state=?", id, revision, string(from)).Scan(&prior)
+	if err == sql.ErrNoRows {
+		return false, nil
+	}
+	if err != nil {
+		return false, ErrUnavailable
+	}
+	var previousAudit string
+	if conn.QueryRowContext(ctx, "SELECT event FROM audit_outbox WHERE request_id=? AND seq=?", id, revision).Scan(&previousAudit) != nil || previousAudit != prior {
+		return false, ErrUnavailable
+	}
 	res, err := conn.ExecContext(ctx, "UPDATE operations SET state=?,revision=revision+1 WHERE request_id=? AND state=? AND revision=?", string(to), id, string(from), revision)
 	if err != nil {
 		return false, ErrUnavailable
