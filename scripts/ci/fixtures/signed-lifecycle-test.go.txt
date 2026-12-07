@@ -372,3 +372,104 @@ func TestPersistentAtomicReservation(t *testing.T) {
  t.Log("SQLITE_PERSISTENT_ATOMIC_RESERVATION_PASS")
 }
 
+
+func TestPersistentAtomicExpiryRollback(t *testing.T) {
+ db,err:=sql.Open("sqlite3",filepath.Join(t.TempDir(),"expiry.sqlite"))
+ if err!=nil{t.Fatal(err)}
+ defer db.Close()
+ db.SetMaxOpenConns(1)
+ schema,err:=os.ReadFile("checkpoint-integrated.sql")
+ if err!=nil{t.Fatal(err)}
+ for _,q:=range []string{"PRAGMA journal_mode=WAL","PRAGMA foreign_keys=ON","PRAGMA synchronous=FULL",string(schema)}{
+  if _,err:=db.Exec(q);err!=nil{t.Fatal(err)}
+ }
+ authoritySchema,err:=os.ReadFile("authority-fixture.sql")
+ if err!=nil{t.Fatal(err)}
+ if _,err:=db.Exec("PRAGMA recursive_triggers=ON");err!=nil{t.Fatal(err)}
+ if _,err:=db.Exec(string(authoritySchema));err!=nil{t.Fatal(err)}
+ pub,priv,err:=ed25519.GenerateKey(rand.Reader)
+ if err!=nil{t.Fatal(err)}
+ id:=strings.Repeat("a",32)
+ resource:="fixture-"+id
+ if _,err:=db.Exec("INSERT INTO resources VALUES(?,?,1,1)",resource,id);err!=nil{t.Fatal(err)}
+ authority,err:=NewPersistentFixtureSource(db,id,func()time.Time{return time.Unix(110,0)})
+ if err!=nil{t.Fatal(err)}
+ if err:=authority.RegisterKey(context.Background(),id,pub);err!=nil{t.Fatal(err)}
+ if err:=authority.ApproveResource(context.Background(),resource,1,1,id);err!=nil{t.Fatal(err)}
+ marshal:=func(v any)[]byte{t.Helper();b,err:=json.Marshal(v);if err!=nil{t.Fatal(err)};return b}
+ req:=marshal(authprotocol.Request{Version:1,Action:authprotocol.Action,ResourceID:resource,RequestID:id,Marker:"ready"})
+ c:=authprotocol.Claims{Version:1,KeyID:id,Issuer:authprotocol.Issuer,Audience:authprotocol.Audience,Subject:id,Action:authprotocol.Action,ResourceID:resource,Generation:1,Policy:1,RequestID:id,Digest:authprotocol.RequestDigest(req),Nonce:id,Issued:100,Expires:130}
+ grant:=func(c authprotocol.Claims)[]byte{return marshal(authprotocol.Envelope{Claims:c,Signature:hex.EncodeToString(ed25519.Sign(priv,append([]byte(authprotocol.Domain),marshal(c)...)))})}
+ store:=authstore.NewCheckpointStore(db)
+ ctx:=context.Background()
+ check:=func(want [4]int){t.Helper();var got [4]int;for i,q:=range []string{"SELECT count(*) FROM operations","SELECT count(*) FROM nonce_ledger","SELECT count(*) FROM resource_locks","SELECT count(*) FROM audit_outbox"}{if err:=db.QueryRow(q).Scan(&got[i]);err!=nil{t.Fatal(err)}};if got!=want{t.Fatalf("counts %v want %v",got,want)}}
+ expect:=func(r,g []byte,out authstore.Outcome,state string){t.Helper();got,err:=store.ReservePersistentFixture(ctx,id,func()time.Time{return time.Unix(110,0)},r,g);if err!=nil||got!=(authstore.Result{Outcome:out,State:state}){t.Fatalf("reservation: %+v %v",got,err)}}
+ calls:=0
+ clock:=func()time.Time{calls++;if calls==1{return time.Unix(110,0)};return time.Unix(130,0)}
+ got,err:=store.ReservePersistentFixture(ctx,id,clock,req,grant(c))
+ if err!=nil||got!=(authstore.Result{Outcome:authstore.Denied})||calls!=2{t.Fatalf("expiry rollback: %+v %v calls=%d",got,err,calls)}
+ check([4]int{})
+ expect(req,grant(c),authstore.New,"AUTHORIZED")
+ check([4]int{1,1,1,1})
+ t.Log("SQLITE_PERSISTENT_EXPIRY_ROLLBACK_PASS")
+}
+
+func TestPersistentAtomicCommitFault(t *testing.T) {
+ for _,after:=range []bool{false,true}{
+ t.Run(fmt.Sprint(after),func(t *testing.T){
+ path:=filepath.Join(t.TempDir(),"atomic-fault.sqlite")
+ db,err:=sql.Open("sqlite3",path)
+ if err!=nil{t.Fatal(err)}
+ defer db.Close()
+ db.SetMaxOpenConns(1)
+ schema,err:=os.ReadFile("checkpoint-integrated.sql")
+ if err!=nil{t.Fatal(err)}
+ for _,q:=range []string{"PRAGMA journal_mode=WAL","PRAGMA foreign_keys=ON","PRAGMA synchronous=FULL",string(schema)}{
+  if _,err:=db.Exec(q);err!=nil{t.Fatal(err)}
+ }
+ authoritySchema,err:=os.ReadFile("authority-fixture.sql")
+ if err!=nil{t.Fatal(err)}
+ if _,err:=db.Exec("PRAGMA recursive_triggers=ON");err!=nil{t.Fatal(err)}
+ if _,err:=db.Exec(string(authoritySchema));err!=nil{t.Fatal(err)}
+ pub,priv,err:=ed25519.GenerateKey(rand.Reader)
+ if err!=nil{t.Fatal(err)}
+ id:=strings.Repeat("a",32)
+ resource:="fixture-"+id
+ if _,err:=db.Exec("INSERT INTO resources VALUES(?,?,1,1)",resource,id);err!=nil{t.Fatal(err)}
+ authority,err:=NewPersistentFixtureSource(db,id,func()time.Time{return time.Unix(110,0)})
+ if err!=nil{t.Fatal(err)}
+ if err:=authority.RegisterKey(context.Background(),id,pub);err!=nil{t.Fatal(err)}
+ if err:=authority.ApproveResource(context.Background(),resource,1,1,id);err!=nil{t.Fatal(err)}
+ marshal:=func(v any)[]byte{t.Helper();b,err:=json.Marshal(v);if err!=nil{t.Fatal(err)};return b}
+ req:=marshal(authprotocol.Request{Version:1,Action:authprotocol.Action,ResourceID:resource,RequestID:id,Marker:"ready"})
+ c:=authprotocol.Claims{Version:1,KeyID:id,Issuer:authprotocol.Issuer,Audience:authprotocol.Audience,Subject:id,Action:authprotocol.Action,ResourceID:resource,Generation:1,Policy:1,RequestID:id,Digest:authprotocol.RequestDigest(req),Nonce:id,Issued:100,Expires:130}
+ grant:=func(c authprotocol.Claims)[]byte{return marshal(authprotocol.Envelope{Claims:c,Signature:hex.EncodeToString(ed25519.Sign(priv,append([]byte(authprotocol.Domain),marshal(c)...)))})}
+ base,err:=(&sqlitedriver.SQLite{}).OpenConnector(path)
+ if err!=nil{t.Fatal(err)}
+ fault:=&commitFaultConnector{Connector:base,after:after}
+ faultDB:=sql.OpenDB(fault)
+ defer faultDB.Close()
+ faultDB.SetMaxOpenConns(1)
+ if _,err:=faultDB.Exec("PRAGMA recursive_triggers=ON");err!=nil{t.Fatal(err)}
+ store:=authstore.NewCheckpointStore(faultDB)
+ ctx:=context.Background()
+ check:=func(want [4]int){t.Helper();var got [4]int;for i,q:=range []string{"SELECT count(*) FROM operations","SELECT count(*) FROM nonce_ledger","SELECT count(*) FROM resource_locks","SELECT count(*) FROM audit_outbox"}{if err:=db.QueryRow(q).Scan(&got[i]);err!=nil{t.Fatal(err)}};if got!=want{t.Fatalf("counts %v want %v",got,want)}}
+ expect:=func(r,g []byte,out authstore.Outcome,state string){t.Helper();got,err:=store.ReservePersistentFixture(ctx,id,func()time.Time{return time.Unix(110,0)},r,g);if err!=nil||got!=(authstore.Result{Outcome:out,State:state}){t.Fatalf("reservation: %+v %v",got,err)}}
+ signed:=grant(c)
+ got,err:=store.ReservePersistentFixture(ctx,id,func()time.Time{return time.Unix(110,0)},req,signed)
+ if !fault.fired.Load()||err!=authstore.ErrUnavailable||got!=(authstore.Result{Outcome:authstore.Unavailable}){t.Fatalf("fault: %+v %v",got,err)}
+ if after{check([4]int{1,1,1,1})}else{check([4]int{})}
+ // A discarded connection may lose connection-local settings. Restore
+ // the required setting on the fixture's single-connection pool.
+ if _,err:=faultDB.Exec("PRAGMA recursive_triggers=ON");err!=nil{t.Fatal(err)}
+ want:=authstore.New
+ if after{want=authstore.Existing}
+ expect(req,signed,want,"AUTHORIZED")
+ check([4]int{1,1,1,1})
+ if err:=authority.RevokeKey(ctx,id);err!=nil{t.Fatal(err)}
+ expect(req,signed,authstore.Denied,"")
+ check([4]int{1,1,1,1})
+ t.Log("SQLITE_PERSISTENT_ATOMIC_COMMIT_FAULT_PASS after=",after)
+ })
+ }
+}
