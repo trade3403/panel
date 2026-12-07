@@ -556,3 +556,80 @@ func TestAtomicRevocationChild(t *testing.T){
  if err!=nil{t.Fatal(err)}
  if err:=source.RevokeKey(ctx,id);err!=nil{t.Fatal(err)}
 }
+
+func TestPersistentAtomicRevokeFirst(t *testing.T) {
+ path:=filepath.Join(t.TempDir(),"atomic-revoke-first.sqlite")
+ db,err:=sql.Open("sqlite3",path)
+ if err!=nil{t.Fatal(err)}
+ defer db.Close()
+ db.SetMaxOpenConns(1)
+ schema,err:=os.ReadFile("checkpoint-integrated.sql")
+ if err!=nil{t.Fatal(err)}
+ for _,q:=range []string{"PRAGMA journal_mode=WAL","PRAGMA foreign_keys=ON","PRAGMA synchronous=FULL",string(schema)}{
+  if _,err:=db.Exec(q);err!=nil{t.Fatal(err)}
+ }
+ authoritySchema,err:=os.ReadFile("authority-fixture.sql")
+ if err!=nil{t.Fatal(err)}
+ if _,err:=db.Exec("PRAGMA recursive_triggers=ON");err!=nil{t.Fatal(err)}
+ if _,err:=db.Exec(string(authoritySchema));err!=nil{t.Fatal(err)}
+ pub,priv,err:=ed25519.GenerateKey(rand.Reader)
+ if err!=nil{t.Fatal(err)}
+ id:=strings.Repeat("a",32)
+ resource:="fixture-"+id
+ if _,err:=db.Exec("INSERT INTO resources VALUES(?,?,1,1)",resource,id);err!=nil{t.Fatal(err)}
+ authority,err:=NewPersistentFixtureSource(db,id,func()time.Time{return time.Unix(110,0)})
+ if err!=nil{t.Fatal(err)}
+ if err:=authority.RegisterKey(context.Background(),id,pub);err!=nil{t.Fatal(err)}
+ if err:=authority.ApproveResource(context.Background(),resource,1,1,id);err!=nil{t.Fatal(err)}
+ marshal:=func(v any)[]byte{t.Helper();b,err:=json.Marshal(v);if err!=nil{t.Fatal(err)};return b}
+ req:=marshal(authprotocol.Request{Version:1,Action:authprotocol.Action,ResourceID:resource,RequestID:id,Marker:"ready"})
+ c:=authprotocol.Claims{Version:1,KeyID:id,Issuer:authprotocol.Issuer,Audience:authprotocol.Audience,Subject:id,Action:authprotocol.Action,ResourceID:resource,Generation:1,Policy:1,RequestID:id,Digest:authprotocol.RequestDigest(req),Nonce:id,Issued:100,Expires:130}
+ grant:=func(c authprotocol.Claims)[]byte{return marshal(authprotocol.Envelope{Claims:c,Signature:hex.EncodeToString(ed25519.Sign(priv,append([]byte(authprotocol.Domain),marshal(c)...)))})}
+ store:=authstore.NewCheckpointStore(db)
+ ctx:=context.Background()
+ check:=func(want [4]int){t.Helper();var got [4]int;for i,q:=range []string{"SELECT count(*) FROM operations","SELECT count(*) FROM nonce_ledger","SELECT count(*) FROM resource_locks","SELECT count(*) FROM audit_outbox"}{if err:=db.QueryRow(q).Scan(&got[i]);err!=nil{t.Fatal(err)}};if got!=want{t.Fatalf("counts %v want %v",got,want)}}
+ expect:=func(r,g []byte,out authstore.Outcome,state string){t.Helper();got,err:=store.ReservePersistentFixture(ctx,id,func()time.Time{return time.Unix(110,0)},r,g);if err!=nil||got!=(authstore.Result{Outcome:out,State:state}){t.Fatalf("reservation: %+v %v",got,err)}}
+ signed:=grant(c)
+ raceCtx,cancel:=context.WithTimeout(ctx,30*time.Second)
+ defer cancel()
+ cmd:=exec.CommandContext(raceCtx,os.Args[0],"-test.run=^TestAtomicRevokeFirstChild$","-test.count=1")
+ for _,e:=range os.Environ(){if !strings.HasPrefix(e,"WARDPANEL_REVOKE_FIRST_DB="){cmd.Env=append(cmd.Env,e)}}
+ cmd.Env=append(cmd.Env,"WARDPANEL_REVOKE_FIRST_DB="+path)
+ childDone:=make(chan error,1)
+ go func(){out,err:=cmd.CombinedOutput();if err!=nil{childDone<-fmt.Errorf("%w: %s",err,out);return};childDone<-nil}()
+ for {
+  if _,err:=os.Stat(path+".revoking");err==nil{break}else if !os.IsNotExist(err){t.Fatal(err)}
+  select{case err:=<-childDone:t.Fatalf("child exited before barrier: %v",err);case <-raceCtx.Done():t.Fatal(raceCtx.Err());case <-time.After(10*time.Millisecond):}
+ }
+ // Independently prove that the child's write transaction is active.
+ if _,err:=db.Exec("PRAGMA busy_timeout=0");err!=nil{t.Fatal(err)}
+ if _,err:=db.Exec("BEGIN IMMEDIATE");err==nil{_,_=db.Exec("ROLLBACK");t.Fatal("unexpected writer lock acquisition")}else if !strings.Contains(strings.ToLower(err.Error()),"locked")&&!strings.Contains(strings.ToLower(err.Error()),"busy"){t.Fatalf("unexpected lock error: %v",err)}
+ if err:=os.WriteFile(path+".release",[]byte("release"),0600);err!=nil{t.Fatal(err)}
+ select{case err:=<-childDone:if err!=nil{t.Fatal(err)};case <-raceCtx.Done():t.Fatal(raceCtx.Err())}
+ expect(req,signed,authstore.Denied,"")
+ check([4]int{})
+ t.Log("SQLITE_ATOMIC_REVOKE_FIRST_PASS")
+}
+
+func TestAtomicRevokeFirstChild(t *testing.T){
+ path:=os.Getenv("WARDPANEL_REVOKE_FIRST_DB")
+ if path==""{t.Skip("subprocess helper")}
+ db:=openAuthorityProcessDB(t,path)
+ ctx,cancel:=context.WithTimeout(context.Background(),20*time.Second)
+ defer cancel()
+ conn,err:=db.Conn(ctx)
+ if err!=nil{t.Fatal(err)}
+ defer conn.Close()
+ if _,err:=conn.ExecContext(ctx,"BEGIN IMMEDIATE");err!=nil{t.Fatal(err)}
+ defer conn.ExecContext(context.Background(),"ROLLBACK")
+ id:=strings.Repeat("a",32)
+ result,err:=conn.ExecContext(ctx,"UPDATE authority_keys SET revoked=1 WHERE key_id=?",id)
+ if err!=nil{t.Fatal(err)}
+ if n,err:=result.RowsAffected();err!=nil||n!=1{t.Fatalf("revocation rows: %d %v",n,err)}
+ if err:=os.WriteFile(path+".revoking",[]byte("ready"),0600);err!=nil{t.Fatal(err)}
+ for{
+  if _,err:=os.Stat(path+".release");err==nil{break}else if !os.IsNotExist(err){t.Fatal(err)}
+  select{case <-ctx.Done():t.Fatal(ctx.Err());case <-time.After(10*time.Millisecond):}
+ }
+ if _,err:=conn.ExecContext(ctx,"COMMIT");err!=nil{t.Fatal(err)}
+}
