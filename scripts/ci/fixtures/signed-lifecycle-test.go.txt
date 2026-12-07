@@ -113,3 +113,63 @@ func TestSerializedSQLiteRevocation(t *testing.T) {
  check([4]int{1,1,1,1})
  t.Log("SQLITE_SERIALIZED_REVOCATION_PASS")
 }
+
+func TestConcurrentSQLiteRevocation(t *testing.T) {
+ db,err:=sql.Open("sqlite3",filepath.Join(t.TempDir(),"concurrent.sqlite"))
+ if err!=nil{t.Fatal(err)}
+ defer db.Close()
+ db.SetMaxOpenConns(1)
+ schema,err:=os.ReadFile("checkpoint-integrated.sql")
+ if err!=nil{t.Fatal(err)}
+ for _,q:=range []string{"PRAGMA journal_mode=WAL","PRAGMA foreign_keys=ON","PRAGMA synchronous=FULL",string(schema)}{
+  if _,err:=db.Exec(q);err!=nil{t.Fatal(err)}
+ }
+ pub,priv,err:=ed25519.GenerateKey(rand.Reader)
+ if err!=nil{t.Fatal(err)}
+ id:=strings.Repeat("a",32)
+ resource:="fixture-"+id
+ if _,err:=db.Exec("INSERT INTO resources VALUES(?,?,1,1)",resource,id);err!=nil{t.Fatal(err)}
+ authority,err:=NewFixtureAuthority(id,func() time.Time{return time.Unix(110,0)})
+ if err!=nil{t.Fatal(err)}
+ if err:=authority.RegisterKey(id,pub);err!=nil{t.Fatal(err)}
+ if err:=authority.ApproveResource(resource,1,1,id);err!=nil{t.Fatal(err)}
+ marshal:=func(v any)[]byte{t.Helper();b,err:=json.Marshal(v);if err!=nil{t.Fatal(err)};return b}
+ req:=marshal(authprotocol.Request{Version:1,Action:authprotocol.Action,ResourceID:resource,RequestID:id,Marker:"ready"})
+ c:=authprotocol.Claims{Version:1,KeyID:id,Issuer:authprotocol.Issuer,Audience:authprotocol.Audience,Subject:id,Action:authprotocol.Action,ResourceID:resource,Generation:1,Policy:1,RequestID:id,Digest:authprotocol.RequestDigest(req),Nonce:id,Issued:100,Expires:130}
+ grant:=func(c authprotocol.Claims)[]byte{return marshal(authprotocol.Envelope{Claims:c,Signature:hex.EncodeToString(ed25519.Sign(priv,append([]byte(authprotocol.Domain),marshal(c)...)))})}
+ store:=authstore.NewCheckpointStore(db)
+ ctx,cancel:=context.WithTimeout(context.Background(),10*time.Second)
+ defer cancel()
+ check:=func(want [4]int){t.Helper();var got [4]int;for i,q:=range []string{"SELECT count(*) FROM operations","SELECT count(*) FROM nonce_ledger","SELECT count(*) FROM resource_locks","SELECT count(*) FROM audit_outbox"}{if err:=db.QueryRow(q).Scan(&got[i]);err!=nil{t.Fatal(err)}};if got!=want{t.Fatalf("counts %v want %v",got,want)}}
+ expect:=func(r,g []byte,out authstore.Outcome,state string){t.Helper();got,err:=authority.ReserveSerialized(ctx,store,r,g);if err!=nil||got!=(authstore.Result{Outcome:out,State:state}){t.Fatalf("reservation: %+v %v",got,err)}}
+ wrapped:=&sqliteCommitBarrier{store:store,committed:make(chan struct{}),release:make(chan struct{})}
+ type response struct{result authstore.Result; err error}
+ done:=make(chan response,1)
+ signed:=grant(c)
+ go func(){r,e:=authority.ReserveSerialized(ctx,wrapped,req,signed);done<-response{r,e}}()
+ select{case <-wrapped.committed:case <-ctx.Done():t.Fatal("SQLite reservation did not return")}
+ check([4]int{1,1,1,1})
+ if authority.mu.TryLock(){authority.mu.Unlock();t.Fatal("authority lock released before reservation response")}
+ started:=make(chan struct{})
+ revoked:=make(chan error,1)
+ go func(){close(started);revoked<-authority.RevokeKey(id)}()
+ <-started
+ select{case <-revoked:t.Fatal("revocation completed before response release");default:}
+ close(wrapped.release)
+ select{case got:=<-done:if got.err!=nil||got.result!=(authstore.Result{Outcome:authstore.New,State:"AUTHORIZED"}){t.Fatalf("reservation: %+v",got)};case <-ctx.Done():t.Fatal(ctx.Err())}
+ select{case err:=<-revoked:if err!=nil{t.Fatal(err)};case <-ctx.Done():t.Fatal(ctx.Err())}
+ expect(req,signed,authstore.Denied,"")
+ check([4]int{1,1,1,1})
+ t.Log("SQLITE_CONCURRENT_REVOCATION_PASS")
+}
+
+type sqliteCommitBarrier struct{
+ store Reservation
+ committed,release chan struct{}
+}
+func(b *sqliteCommitBarrier) ReserveFixtureV2(ctx context.Context,c authprotocol.Claims)(authstore.Result,error){
+ r,err:=b.store.ReserveFixtureV2(ctx,c)
+ if err!=nil||r.Outcome!=authstore.New{return r,err}
+ close(b.committed)
+ select{case <-b.release:return r,nil;case <-ctx.Done():return authstore.Result{Outcome:authstore.Unavailable},authstore.ErrUnavailable}
+}
