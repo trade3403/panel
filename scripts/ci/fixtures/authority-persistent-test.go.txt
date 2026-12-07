@@ -2,6 +2,9 @@ package authgate
 
 import (
  "database/sql"
+ "context"
+ "time"
+ "github.com/trade3403/panel/internal/authprotocol"
  "os"
  "path/filepath"
  "strings"
@@ -53,4 +56,47 @@ func TestPersistentAuthoritySchema(t *testing.T) {
  run("UPDATE authority_approvals SET policy=3,key_id=? WHERE resource_id=?",next,resource)
  reject("DELETE FROM authority_approvals WHERE resource_id=?",resource)
  t.Log("SQLITE_PERSISTENT_AUTHORITY_SCHEMA_PASS")
+}
+
+func TestPersistentFixtureSource(t *testing.T) {
+ db,err:=sql.Open("sqlite3",filepath.Join(t.TempDir(),"source.sqlite"))
+ if err!=nil{t.Fatal(err)}
+ defer db.Close()
+ db.SetMaxOpenConns(1)
+ schema,err:=os.ReadFile("authority-fixture.sql")
+ if err!=nil{t.Fatal(err)}
+ run:=func(q string,args ...any){t.Helper();if _,err:=db.Exec(q,args...);err!=nil{t.Fatal(err)}}
+ run("PRAGMA foreign_keys=ON")
+ run("PRAGMA recursive_triggers=ON")
+ run(string(schema))
+ id:=strings.Repeat("a",32)
+ resource:="fixture-"+id
+ pub:=make([]byte,32)
+ pub[0]=7
+ run("INSERT INTO authority_keys(key_id,public_key) VALUES(?,?)",id,pub)
+ run("INSERT INTO authority_approvals VALUES(?,?,1,2,?)",resource,id,id)
+ source,err:=NewPersistentFixtureSource(db,id,func()time.Time{return time.Unix(110,0)})
+ if err!=nil{t.Fatal(err)}
+ ctx:=context.Background()
+ request:=authprotocol.Request{Version:1,Action:authprotocol.Action,Marker:"ready",ResourceID:resource}
+ trusted,key,err:=source.ResolveApproved(ctx,request)
+ if err!=nil||trusted.Subject!=id||trusted.Generation!=1||trusted.Policy!=2||trusted.Now!=110||key.ID!=id||len(key.PublicKey)!=32||key.PublicKey[0]!=7{t.Fatalf("resolve: %+v %+v %v",trusted,key,err)}
+ key.PublicKey[0]=9
+ _,key,err=source.ResolveApproved(ctx,request)
+ if err!=nil||key.PublicKey[0]!=7{t.Fatal("key alias")}
+ deny:=func(s *PersistentFixtureSource){t.Helper();if _,_,err:=s.ResolveApproved(ctx,request);err!=authprotocol.ErrDenied{t.Fatalf("expected denial: %v",err)}}
+ other,err:=NewPersistentFixtureSource(db,strings.Repeat("b",32),time.Now)
+ if err!=nil{t.Fatal(err)}
+ deny(other)
+ run("PRAGMA recursive_triggers=OFF")
+ deny(source)
+ run("PRAGMA recursive_triggers=ON")
+ run("PRAGMA foreign_keys=OFF")
+ deny(source)
+ run("PRAGMA foreign_keys=ON")
+ run("UPDATE authority_keys SET revoked=1 WHERE key_id=?",id)
+ deny(source)
+ if err:=db.Close();err!=nil{t.Fatal(err)}
+ deny(source)
+ t.Log("SQLITE_PERSISTENT_SOURCE_PASS")
 }
