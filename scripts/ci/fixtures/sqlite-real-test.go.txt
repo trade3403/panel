@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -564,6 +565,10 @@ func TestRealSQLiteCrossProcessCompetition(t *testing.T) {
 }
 
 func TestInspectedRealSQLiteFile(t *testing.T) {
+	// This test is deliberately non-parallel: umask is process-wide.
+	// Model the dedicated fixture service's restrictive creation policy.
+	oldMask := syscall.Umask(0077)
+	defer syscall.Umask(oldMask)
 	dir := t.TempDir()
 	path := filepath.Join(dir, "inspected.sqlite")
 	if err := os.Chmod(dir, 0700); err != nil {
@@ -593,11 +598,21 @@ func TestInspectedRealSQLiteFile(t *testing.T) {
 		}
 	}
 	for _, suffix := range []string{"-wal", "-shm"} {
-		if _, err := os.Lstat(path+suffix); err != nil {
+		info, err := os.Lstat(path + suffix)
+		if err != nil {
 			t.Fatal(err)
+		}
+		t.Logf("SQLite sidecar %s mode=%v", suffix, info.Mode())
+		if !fixtureOwned(info, uint32(os.Geteuid()), false) {
+			t.Fatalf("unsafe driver-created sidecar %s: mode=%v", suffix, info.Mode())
 		}
 	}
 	if err := identity.Recheck(); err != nil {
+		for _, name := range []string{dir, path, path+"-wal", path+"-shm"} {
+			if info, statErr := os.Lstat(name); statErr == nil {
+				t.Logf("identity diagnostic %s mode=%v stat=%+v", filepath.Base(name), info.Mode(), info.Sys())
+			}
+		}
 		t.Fatal(err)
 	}
 	if err := os.Chmod(path+"-wal", 0644); err != nil {
