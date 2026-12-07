@@ -1,0 +1,56 @@
+package authgate
+
+import (
+ "database/sql"
+ "os"
+ "path/filepath"
+ "strings"
+ "testing"
+
+ _ "github.com/ncruces/go-sqlite3/driver"
+)
+
+func TestPersistentAuthoritySchema(t *testing.T) {
+ path:=filepath.Join(t.TempDir(),"authority.sqlite")
+ db,err:=sql.Open("sqlite3",path)
+ if err!=nil{t.Fatal(err)}
+ defer func(){_ = db.Close()}()
+ db.SetMaxOpenConns(1)
+ schema,err:=os.ReadFile("authority-fixture.sql")
+ if err!=nil{t.Fatal(err)}
+ run:=func(q string,args ...any){t.Helper();if _,err:=db.Exec(q,args...);err!=nil{t.Fatal(err)}}
+ reject:=func(q string,args ...any){t.Helper();if _,err:=db.Exec(q,args...);err==nil{t.Fatal("unexpected success:",q)}}
+ run("PRAGMA foreign_keys=ON")
+ run("PRAGMA recursive_triggers=ON")
+ run("PRAGMA journal_mode=WAL")
+ run("PRAGMA synchronous=FULL")
+ run(string(schema))
+ id:=strings.Repeat("a",32)
+ next:=strings.Repeat("b",32)
+ resource:="fixture-"+id
+ pub:=make([]byte,32)
+ run("INSERT INTO authority_keys(key_id,public_key) VALUES(?,?)",id,pub)
+ reject("INSERT INTO authority_approvals VALUES(?,?,1,1,?)",resource,id,next)
+ run("INSERT INTO authority_approvals VALUES(?,?,1,1,?)",resource,id,id)
+ reject("UPDATE authority_approvals SET policy=1 WHERE resource_id=?",resource)
+ run("UPDATE authority_approvals SET policy=2 WHERE resource_id=?",resource)
+ reject("UPDATE authority_approvals SET policy=1 WHERE resource_id=?",resource)
+ run("UPDATE authority_keys SET revoked=1 WHERE key_id=?",id)
+ if err:=db.Close();err!=nil{t.Fatal(err)}
+ db,err=sql.Open("sqlite3",path)
+ if err!=nil{t.Fatal(err)}
+ db.SetMaxOpenConns(1)
+ run("PRAGMA foreign_keys=ON")
+ run("PRAGMA recursive_triggers=ON")
+ var revoked,policy int
+ if err:=db.QueryRow("SELECT revoked FROM authority_keys WHERE key_id=?",id).Scan(&revoked);err!=nil||revoked!=1{t.Fatalf("revocation lost: %d %v",revoked,err)}
+ if err:=db.QueryRow("SELECT policy FROM authority_approvals WHERE resource_id=?",resource).Scan(&policy);err!=nil||policy!=2{t.Fatalf("approval lost: %d %v",policy,err)}
+ reject("UPDATE authority_keys SET revoked=0 WHERE key_id=?",id)
+ reject("DELETE FROM authority_keys WHERE key_id=?",id)
+ reject("INSERT OR REPLACE INTO authority_keys(key_id,public_key) VALUES(?,?)",id,pub)
+ reject("UPDATE authority_approvals SET policy=3 WHERE resource_id=?",resource)
+ run("INSERT INTO authority_keys(key_id,public_key) VALUES(?,?)",next,pub)
+ run("UPDATE authority_approvals SET policy=3,key_id=? WHERE resource_id=?",next,resource)
+ reject("DELETE FROM authority_approvals WHERE resource_id=?",resource)
+ t.Log("SQLITE_PERSISTENT_AUTHORITY_SCHEMA_PASS")
+}

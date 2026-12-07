@@ -31,6 +31,8 @@ cp "$root/scripts/ci/fixtures/checkpoint-integrated-test.go.txt" "$work/probe/in
 cp "$root/scripts/ci/fixtures/checkpoint-adapter-test.go.txt" "$work/probe/internal/authstore/checkpoint_adapter_real_test.go"
 cp "$root/scripts/ci/fixtures/reservation-v2-test.go.txt" "$work/probe/internal/authstore/reservation_v2_real_test.go"
 cp "$root/scripts/ci/fixtures/signed-lifecycle-test.go.txt" "$work/probe/internal/authgate/signed_lifecycle_test.go"
+cp "$root/scripts/ci/fixtures/authority-fixture.sql" "$work/probe/internal/authgate/authority-fixture.sql"
+cp "$root/scripts/ci/fixtures/authority-persistent-test.go.txt" "$work/probe/internal/authgate/authority_persistent_test.go"
 cp "$root/scripts/ci/fixtures/checkpoint-integrated.sql" "$work/probe/internal/authgate/checkpoint-integrated.sql"
 cp "$root/scripts/ci/fixtures/sqlite-expanded.sum" "$work/probe/go.sum"
 cd "$work/probe"
