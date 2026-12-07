@@ -100,3 +100,48 @@ func TestPersistentFixtureSource(t *testing.T) {
  deny(source)
  t.Log("SQLITE_PERSISTENT_SOURCE_PASS")
 }
+
+func TestPersistentAuthorityMutations(t *testing.T) {
+ db,err:=sql.Open("sqlite3",filepath.Join(t.TempDir(),"mutations.sqlite"))
+ if err!=nil{t.Fatal(err)}
+ defer db.Close()
+ db.SetMaxOpenConns(1)
+ schema,err:=os.ReadFile("authority-fixture.sql")
+ if err!=nil{t.Fatal(err)}
+ for _,q:=range []string{"PRAGMA foreign_keys=ON","PRAGMA recursive_triggers=ON",string(schema)}{
+  if _,err:=db.Exec(q);err!=nil{t.Fatal(err)}
+ }
+ id:=strings.Repeat("a",32)
+ next:=strings.Repeat("b",32)
+ resource:="fixture-"+id
+ ctx:=context.Background()
+ source,err:=NewPersistentFixtureSource(db,id,time.Now)
+ if err!=nil{t.Fatal(err)}
+ other,err:=NewPersistentFixtureSource(db,next,time.Now)
+ if err!=nil{t.Fatal(err)}
+ ok:=func(err error){t.Helper();if err!=nil{t.Fatal(err)}}
+ deny:=func(err error){t.Helper();if err!=authprotocol.ErrDenied{t.Fatalf("expected denial: %v",err)}}
+ pub:=make([]byte,32)
+ ok(source.RegisterKey(ctx,id,pub))
+ deny(source.RegisterKey(ctx,id,pub))
+ ok(source.ApproveResource(ctx,resource,1,1,id))
+ deny(other.ApproveResource(ctx,resource,2,2,id))
+ deny(source.ApproveResource(ctx,resource,1,1,id))
+ deny(source.ApproveResource(ctx,resource,1<<63,2,id))
+ ok(source.RevokeKey(ctx,id))
+ ok(source.RevokeKey(ctx,id))
+ deny(source.RegisterKey(ctx,id,pub))
+ deny(source.ApproveResource(ctx,resource,2,2,id))
+ ok(source.RegisterKey(ctx,next,pub))
+ ok(source.ApproveResource(ctx,resource,2,2,next))
+ deny(source.ApproveResource(ctx,resource,1,3,next))
+ request:=authprotocol.Request{Version:1,Action:authprotocol.Action,Marker:"ready",ResourceID:resource}
+ trusted,key,err:=source.ResolveApproved(ctx,request)
+ if err!=nil||trusted.Generation!=2||trusted.Policy!=2||key.ID!=next{t.Fatalf("rotation: %+v %+v %v",trusted,key,err)}
+ if _,err:=db.Exec("PRAGMA recursive_triggers=OFF");err!=nil{t.Fatal(err)}
+ deny(source.RevokeKey(ctx,next))
+ if _,err:=db.Exec("PRAGMA recursive_triggers=ON");err!=nil{t.Fatal(err)}
+ _,key,err=source.ResolveApproved(ctx,request)
+ if err!=nil||key.ID!=next{t.Fatalf("guard changed state: %+v %v",key,err)}
+ t.Log("SQLITE_PERSISTENT_AUTHORITY_MUTATIONS_PASS")
+}
