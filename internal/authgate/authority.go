@@ -14,16 +14,16 @@ import (
 // Construction and changes require a trusted operator. It is not a network
 // service and must not be exposed to untrusted callers.
 type FixtureAuthority struct {
-	mu sync.RWMutex
-	subject string
+	mu        sync.RWMutex
+	subject   string
 	resources map[string]fixtureApproval
-	keys map[string]authprotocol.TrustedKey
-	now func() time.Time
+	keys      map[string]authprotocol.TrustedKey
+	now       func() time.Time
 }
 
 type fixtureApproval struct {
 	generation, policy uint64
-	keyID string
+	keyID              string
 }
 
 func validID(id string) bool {
