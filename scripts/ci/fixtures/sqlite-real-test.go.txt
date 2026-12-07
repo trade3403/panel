@@ -562,3 +562,66 @@ func TestRealSQLiteCrossProcessCompetition(t *testing.T) {
 		})
 	}
 }
+
+func TestInspectedRealSQLiteFile(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "inspected.sqlite")
+	if err := os.Chmod(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := file.Close(); err != nil {
+		t.Fatal(err)
+	}
+	identity, err := InspectFixtureFile(path, uint32(os.Geteuid()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	db, err := OpenInspectedFixture(ctx, identity)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	for _, q := range []string{"PRAGMA journal_mode=WAL", "PRAGMA synchronous=FULL", "CREATE TABLE fixture(x INTEGER)", "INSERT INTO fixture VALUES(1)"} {
+		if _, err := db.ExecContext(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, suffix := range []string{"-wal", "-shm"} {
+		if _, err := os.Lstat(path+suffix); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := identity.Recheck(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(path+"-wal", 0644); err != nil {
+		t.Fatal(err)
+	}
+	if opened, err := OpenInspectedFixture(ctx, identity); err != ErrUnavailable || opened != nil {
+		if opened != nil { _ = opened.Close() }
+		t.Fatalf("unsafe sidecar accepted: %v", err)
+	}
+	if err := os.Chmod(path+"-wal", 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(path, path+".old"); err != nil {
+		t.Fatal(err)
+	}
+	if opened, err := OpenInspectedFixture(ctx, identity); err != ErrUnavailable || opened != nil {
+		if opened != nil { _ = opened.Close() }
+		t.Fatalf("missing database accepted: %v", err)
+	}
+	if _, err := os.Lstat(path); !os.IsNotExist(err) {
+		t.Fatalf("database recreated: %v", err)
+	}
+	t.Log("SQLITE_INSPECTED_FILE_PASS")
+}
