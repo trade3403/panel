@@ -93,6 +93,14 @@ func (a *FixtureAuthority) ResolveApproved(ctx context.Context, r authprotocol.R
 	}
 	a.mu.RLock()
 	defer a.mu.RUnlock()
+	return a.resolveLocked(ctx, r)
+}
+
+func (a *FixtureAuthority) resolveLocked(ctx context.Context, r authprotocol.Request) (authprotocol.TrustedContext, authprotocol.TrustedKey, error) {
+	denied := authprotocol.ErrDenied
+	if ctx.Err() != nil {
+		return authprotocol.TrustedContext{}, authprotocol.TrustedKey{}, denied
+	}
 	approval, ok := a.resources[r.ResourceID]
 	if !ok {
 		return authprotocol.TrustedContext{}, authprotocol.TrustedKey{}, denied
