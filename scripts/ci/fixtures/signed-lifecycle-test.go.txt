@@ -173,3 +173,49 @@ func(b *sqliteCommitBarrier) ReserveFixtureV2(ctx context.Context,c authprotocol
  close(b.committed)
  select{case <-b.release:return r,nil;case <-ctx.Done():return authstore.Result{Outcome:authstore.Unavailable},authstore.ErrUnavailable}
 }
+
+func TestSQLiteLostReservationResponse(t *testing.T) {
+ db,err:=sql.Open("sqlite3",filepath.Join(t.TempDir(),"lost-response.sqlite"))
+ if err!=nil{t.Fatal(err)}
+ defer db.Close()
+ db.SetMaxOpenConns(1)
+ schema,err:=os.ReadFile("checkpoint-integrated.sql")
+ if err!=nil{t.Fatal(err)}
+ for _,q:=range []string{"PRAGMA journal_mode=WAL","PRAGMA foreign_keys=ON","PRAGMA synchronous=FULL",string(schema)}{
+  if _,err:=db.Exec(q);err!=nil{t.Fatal(err)}
+ }
+ pub,priv,err:=ed25519.GenerateKey(rand.Reader)
+ if err!=nil{t.Fatal(err)}
+ id:=strings.Repeat("a",32)
+ resource:="fixture-"+id
+ if _,err:=db.Exec("INSERT INTO resources VALUES(?,?,1,1)",resource,id);err!=nil{t.Fatal(err)}
+ authority,err:=NewFixtureAuthority(id,func() time.Time{return time.Unix(110,0)})
+ if err!=nil{t.Fatal(err)}
+ if err:=authority.RegisterKey(id,pub);err!=nil{t.Fatal(err)}
+ if err:=authority.ApproveResource(resource,1,1,id);err!=nil{t.Fatal(err)}
+ marshal:=func(v any)[]byte{t.Helper();b,err:=json.Marshal(v);if err!=nil{t.Fatal(err)};return b}
+ req:=marshal(authprotocol.Request{Version:1,Action:authprotocol.Action,ResourceID:resource,RequestID:id,Marker:"ready"})
+ c:=authprotocol.Claims{Version:1,KeyID:id,Issuer:authprotocol.Issuer,Audience:authprotocol.Audience,Subject:id,Action:authprotocol.Action,ResourceID:resource,Generation:1,Policy:1,RequestID:id,Digest:authprotocol.RequestDigest(req),Nonce:id,Issued:100,Expires:130}
+ grant:=func(c authprotocol.Claims)[]byte{return marshal(authprotocol.Envelope{Claims:c,Signature:hex.EncodeToString(ed25519.Sign(priv,append([]byte(authprotocol.Domain),marshal(c)...)))})}
+ store:=authstore.NewCheckpointStore(db)
+ ctx:=context.Background()
+ check:=func(want [4]int){t.Helper();var got [4]int;for i,q:=range []string{"SELECT count(*) FROM operations","SELECT count(*) FROM nonce_ledger","SELECT count(*) FROM resource_locks","SELECT count(*) FROM audit_outbox"}{if err:=db.QueryRow(q).Scan(&got[i]);err!=nil{t.Fatal(err)}};if got!=want{t.Fatalf("counts %v want %v",got,want)}}
+ expect:=func(r,g []byte,out authstore.Outcome,state string){t.Helper();got,err:=authority.ReserveSerialized(ctx,store,r,g);if err!=nil||got!=(authstore.Result{Outcome:out,State:state}){t.Fatalf("reservation: %+v %v",got,err)}}
+ signed:=grant(c)
+ got,err:=authority.ReserveSerialized(ctx,lostReservationResponse{store:store},req,signed)
+ if err!=authstore.ErrUnavailable||got!=(authstore.Result{Outcome:authstore.Unavailable}){t.Fatalf("lost response: %+v %v",got,err)}
+ check([4]int{1,1,1,1})
+ expect(req,signed,authstore.Existing,"AUTHORIZED")
+ check([4]int{1,1,1,1})
+ if err:=authority.RevokeKey(id);err!=nil{t.Fatal(err)}
+ expect(req,signed,authstore.Denied,"")
+ check([4]int{1,1,1,1})
+ t.Log("SQLITE_LOST_RESERVATION_RESPONSE_PASS")
+}
+
+type lostReservationResponse struct{store Reservation}
+func(b lostReservationResponse) ReserveFixtureV2(ctx context.Context,c authprotocol.Claims)(authstore.Result,error){
+ r,err:=b.store.ReserveFixtureV2(ctx,c)
+ if err!=nil||r.Outcome!=authstore.New{return r,err}
+ return authstore.Result{Outcome:authstore.Unavailable},authstore.ErrUnavailable
+}
